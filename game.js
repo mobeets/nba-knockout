@@ -184,6 +184,7 @@ class Game{
     b.kind='loose';b.looseTime=0;
     if(rimContact){
       const pace=70+Math.min(error,120)*.72;
+      this.sound('clang',C.clamp(pace/125,.4,1));
       b.vx=b.missX/error*pace;b.vy=b.missY/error*pace;b.vz=68;
     }else{
       // An airball passes through rim height without an impact.
