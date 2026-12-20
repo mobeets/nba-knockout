@@ -1,0 +1,8 @@
+{
+  "name": "blacktop-knockout",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Two-ball arcade basketball for a local network",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

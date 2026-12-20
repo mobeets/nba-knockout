@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+*.log
+leaderboard.json
+leaderboard.json.tmp
+imported-progress.json
+imported-progress.json.tmp
