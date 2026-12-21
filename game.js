@@ -13,7 +13,6 @@ class Game{
     requireGame(![...this.players.values()].some(q=>q!==owner&&q.athlete===athlete),'That player has been picked. Choose another.');
   }
   join(name,difficulty=C.defaultDifficulty,athlete,saved,showBars=true){
-    requireGame(['lobby','practice','over'].includes(this.phase),'A round is in progress. Join when it ends.');
     name=String(name||'').trim().slice(0,16);
     requireGame(name,'Enter your name.');
     requireGame(![...this.players.values()].some(p=>p.name.toLowerCase()===name.toLowerCase()),'That name is taken.');
@@ -25,13 +24,14 @@ class Game{
       ...progress(saved),showBars:showBars!==false,revision:0,place:null,earned:0,
       stage:'queue',released:false,first:true,dx:0,dy:0,moveUntil:0,face:1,...C.queuePos(this.waiting.length)};
     this.leaderboard.record(name);this.players.set(p.id,p);
-    if(this.phase==='practice')this.addPracticePlayer(p);
+    if(this.phase==='live')p.stage='sideline';
+    else if(this.phase==='practice')this.addPracticePlayer(p);
     else{this.waiting.push(p.id);this.placeQueue();}
     return p;
   }
   announce(kind,text){this.news.push({id:++this.newsSeq,kind,text});this.news=this.news.slice(-6);}
-  sound(kind,level=1){
-    this.sounds.push({id:++this.soundSeq,at:this.elapsed,kind,level});
+  sound(kind,level=1,owner){
+    this.sounds.push({id:++this.soundSeq,at:this.elapsed,kind,level,owner});
     this.sounds=this.sounds.slice(-16);
   }
   placeQueue(){this.waiting.forEach((id,i)=>Object.assign(this.players.get(id),C.queuePos(i),{stage:'queue',dx:0,dy:0}));}
@@ -62,7 +62,11 @@ class Game{
   startRound(lineup,practice){
     for(const q of this.players.values())if(!this.online(q))this.players.delete(q.id);
     this.phase=practice?'practice':'live';this.round++;this.sounds=[];this.elapsed=0;this.champ=null;this.balls.clear();this.news=[];this.active=[];
-    this.waiting=practice?[]:lineup.map(q=>q.id);for(const q of lineup){q.ready=false;q.buckets=0;q.outs=0;q.threes=0;q.place=null;q.earned=0;q.stage='queue';}
+    this.waiting=practice?[]:lineup.map(q=>q.id);
+    for(const q of lineup){
+      Object.assign(q,{ready:false,buckets:0,outs:0,threes:0,place:null,earned:0,stage:'queue',
+        turn:0,aim:null,shotDifficulty:null,dunk:false,first:true,released:false,dx:0,dy:0,moveUntil:0,dribble:0});
+    }
     if(practice)lineup.forEach(q=>this.addPracticePlayer(q));else this.promote();
     this.announce('start',practice?'Practice':lineup[0].name+' opens from the stripe.');
   }
@@ -95,7 +99,7 @@ class Game{
     const p=this.players.get(id);if(!p)return;
     const playing=this.active.includes(id)||this.waiting.includes(id);
     this.players.delete(id);this.active=this.active.filter(v=>v!==id);this.waiting=this.waiting.filter(v=>v!==id);this.balls.delete(id);
-    if(!this.players.size||this.phase==='practice'&&!this.active.length){this.lobby();return;}
+    if(!this.players.size){this.lobby();return;}
     if(this.phase==='live'&&playing)this.announce('out',p.name+' left the court.');
     if(this.phase==='over'&&this.champ===id){this.lobby();return;}
     this.promote();this.placeQueue();
@@ -108,20 +112,23 @@ class Game{
         requireGame(typeof b.ready==='boolean','Choose a ready status.');
         p.ready=b.ready;this.startIfReady();return;
       case 'upgrade':{
-        requireGame(this.phase==='over'||this.phase==='lobby'||(this.phase==='live'&&p.stage==='out'),'Spend points after elimination or between games.');
-        requireGame(typeof b.stat==='string'&&Object.hasOwn(C.upgradeLabels,b.stat),'Choose an upgrade.');
-        requireGame(p.points>0,'You have no upgrade points left.');
-        const level=p.upgrades[b.stat]??0;
-        requireGame(b.level===level,'Your upgrade level changed. Try again.');
-        const timing=b.stat==='aimSpeed'||b.stat==='powerSpeed';
-        const step=b.step??1;
-        requireGame(step===1||(timing&&step===-1),'Choose a valid adjustment.');
-        if(timing)requireGame(b.revision===p.revision,'Your adjustment changed. Try again.');
-        requireGame(Number.isSafeInteger(level+step),'Adjustment limit reached.');
-        p.upgrades[b.stat]=level+step;p.points--;p.revision++;return;
+        requireGame(this.phase==='over'||this.phase==='lobby'||p.stage==='sideline'||(this.phase==='live'&&p.stage==='out'),'Spend points after elimination or between games.');
+        requireGame(b.round===this.round&&b.revision===p.revision,'Your choices changed. Review your upgrades and confirm again.');
+        requireGame(b.changes&&typeof b.changes==='object'&&!Array.isArray(b.changes),'Choose upgrades first.');
+        const upgrades={...p.upgrades};
+        let cost=0;
+        for(const [stat,delta] of Object.entries(b.changes)){
+          requireGame(Object.hasOwn(C.upgradeLabels,stat)&&Number.isSafeInteger(delta)&&delta!==0,'Invalid upgrade choice.');
+          requireGame(delta>0||stat==='aimSpeed'||stat==='powerSpeed','Only timing can be adjusted down.');
+          const level=(upgrades[stat]??0)+delta;
+          requireGame(Number.isSafeInteger(level),'Adjustment limit reached.');
+          upgrades[stat]=level;cost+=Math.abs(delta);
+        }
+        requireGame(cost>0&&cost<=p.points,'Choose upgrades within your available points.');
+        p.upgrades=upgrades;p.points-=cost;p.revision++;return;
       }
       case 'preferences':{
-        requireGame(this.phase!=='live','Change your settings between games.');
+        requireGame(this.phase!=='live'||p.stage==='sideline','Change your settings between games.');
         const {difficulty=p.difficulty,athlete=p.athlete,showBars=p.showBars}=b;
         requireGame(typeof showBars==='boolean','Choose whether to show shot bars.');
         this.checkPreferences(difficulty,athlete,p);
@@ -129,10 +136,24 @@ class Game{
         Object.assign(p,{difficulty,athlete,team,number,showBars});p.revision++;return;
       }
       case 'leave':this.remove(p.id);this.startIfReady();return;
+      case 'leavePractice':
+      case 'returnPractice':{
+        requireGame(this.phase==='practice'&&b.round===this.round,'Practice has ended.');
+        if(b.action==='returnPractice'){
+          if(p.stage==='sideline')this.addPracticePlayer(p);
+        }else if(this.active.includes(p.id)){
+          this.balls.delete(p.id);
+          this.active=this.active.filter(id=>id!==p.id);
+          Object.assign(p,{stage:'sideline',dx:0,dy:0,moveUntil:0,dunk:false,dribble:0});
+        }
+        return;
+      }
       case 'practice':return this.practice(p);
       case 'lobby':
         requireGame(this.lead()===p.id&&['over','practice'].includes(this.phase),'Return to the lobby after the round.');return this.lobby();
     }
+    // A Practice input may arrive after the final Ready request.
+    if(b.round!==undefined&&b.round!==this.round)return;
     requireGame(['practice','live'].includes(this.phase)&&this.active.includes(p.id)&&b.turn===p.turn,'That turn is over.');
     if(b.action==='move'){
       requireGame(Number.isFinite(b.x)&&Number.isFinite(b.y),'Invalid direction.');
@@ -162,11 +183,14 @@ class Game{
   }
   score(id,dunk=false){
     const idx=this.active.indexOf(id);if(idx<0)return;
-    this.sound('swish');
+    this.sound('swish',1,id);
     const p=this.players.get(id),three=this.balls.get(id)?.three;
-    p.buckets++;if(three){p.points++;p.threes++;p.revision++;}
+    p.buckets++;
+    if(three)p.threes++;
+    const earnsPoint=three&&this.phase==='live';
+    if(earnsPoint){p.points++;p.revision++;}
     this.balls.delete(id);
-    const bonus=three?' · Three! +1 upgrade point':'';
+    const bonus=earnsPoint?' · Three! +1 upgrade point':three?' · Three!':'';
     if(this.phase==='practice'){
       this.practiceBall(p);this.announce('make',p.name+(dunk?' dunks!':' scores!')+bonus);return;
     }

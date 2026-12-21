@@ -7,14 +7,14 @@ const imported=new Map();
 try{
   for(const row of JSON.parse(fs.readFileSync(path.join(__dirname,'imported-progress.json'),'utf8')))imported.set(row.name.toLowerCase(),row);
 }catch(error){if(error.code!=='ENOENT')throw error;}
-const leaderboard=new Leaderboard(path.join(__dirname,'leaderboard.json'));
+const leaderboard=new Leaderboard(path.join(process.env.KNOCKOUT_DATA_DIR||__dirname,'leaderboard.json'));
 const game=new Game(leaderboard),tokens=new Map(),streams=new Map();
 function sendStandings(stream){
   if(streams.get(stream)===leaderboard.version)return;
   stream.write('event: leaderboard\ndata: '+JSON.stringify(leaderboard.standings())+'\n\n');
   streams.set(stream,leaderboard.version);
 }
-const assets=new Map(['index.html','style.css','court.js','art.js','sound.js','client.js','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav'].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
+const assets=new Map(['index.html','style.css','court.js','art.js','sound.js','client.js','crowd.png','basketball.png','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav'].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
 function broadcast(){
   if(!streams.size)return;
   const msg='data: '+JSON.stringify(game.state())+'\n\n';
@@ -41,7 +41,7 @@ const server=http.createServer(async(req,res)=>{
       }
       const file=route==='/'?'index.html':route.slice(1);
       if(!assets.has(file))return json(404,{error:'Page missing.'});
-      res.writeHead(200,{'Content-Type':file.endsWith('.wav')?'audio/wav':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(assets.get(file));
+      res.writeHead(200,{'Content-Type':file.endsWith('.png')?'image/png':file.endsWith('.wav')?'audio/wav':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(assets.get(file));
     }
     if(req.method!=='POST'||!['/join','/act'].includes(route))return json(404,{error:'Unknown route.'});
     if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return json(403,{error:'Wrong court.'});

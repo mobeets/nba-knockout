@@ -50,25 +50,40 @@ const Court=(()=>{
     const sensitivity=p.dunk
       ?rim/(.08*powerWidths[difficulty]*gain(p,'dunkPower'))
       :(86+1.43*(effective-.45*deep))/(powerWidths[difficulty]*gain(p,'powerWindow'));
-    return {distance,effective,ideal,sensitivity,
+    return {dunk:!!p.dunk,distance,effective,ideal,sensitivity,
       aimSpread:radians/gain(p,'aimWindow'),
       angle:Math.atan2(hoop.y-p.y,hoop.x-p.x)};
   }
-  // A fixed opening at the hoop translates into wider timing windows up close.
-  function trajectory(p,aim,power,difficulty){
-    const {distance,effective,ideal,sensitivity,angle,aimSpread}=shotInfo(p,difficulty);
-    const offset=aim*aimSpread, radial=clamp((power-ideal)*sensitivity,-effective*.87,200);
-    const along=(effective+radial)*Math.cos(offset)-effective,across=(effective+radial)*Math.sin(offset);
-    const x=hoop.x+along*Math.cos(angle)-across*Math.sin(angle),y=hoop.y+along*Math.sin(angle)+across*Math.cos(angle);
-    return {x,y,made:Math.hypot(x-hoop.x,y-hoop.y)<=rim,duration:.50+Math.min(.54,distance/610),arc:28+Math.min(70,distance*.22)};
+  // For fixed aim, split the error at the hoop into lateral and radial components.
+  // Omitting power previews the best chance reachable on the power meter.
+  function powerSlice(info,aim){
+    const angle=info.dunk?0:aim*info.aimSpread;
+    return {
+      center:info.ideal+info.effective*(Math.cos(angle)-1)/info.sensitivity,
+      lateral:info.effective*Math.sin(angle)/rim
+    };
   }
-  function powerBand(p,aim,difficulty){
-    const {effective,ideal,sensitivity,aimSpread}=shotInfo(p,difficulty),angle=aim*aimSpread;
-    const lateral=effective*Math.sin(angle);
-    if(Math.abs(lateral)>rim)return null;
-    const center=ideal+effective*(Math.cos(angle)-1)/sensitivity;
-    const half=Math.sqrt(Math.max(0,rim*rim-lateral*lateral))/sensitivity;
-    return [clamp(center-half,0,1),clamp(center+half,0,1)];
+  function shotChance(info,aim,power){
+    const {center,lateral}=powerSlice(info,aim);
+    const radial=((power??clamp(center,0,1))-center)*info.sensitivity/rim;
+    const error2=lateral*lateral+radial*radial;
+    // Quartic super-Gaussian. These constants match the area of the old
+    // unit disk for jump shots and the width of the old interval for dunks.
+    return Math.exp(-(info.dunk ? .6749697893 : Math.PI/4)*error2*error2);
+  }
+  function trajectory(p,aim,power,difficulty,random=Math.random){
+    const info=shotInfo(p,difficulty),{distance,effective,ideal,sensitivity,angle,aimSpread}=info;
+    const made=random()<shotChance(info,aim,power);
+    let x=hoop.x,y=hoop.y;
+    if(!made){
+      const offset=info.dunk?0:aim*aimSpread,radial=clamp((power-ideal)*sensitivity,-effective*.87,200);
+      const along=(effective+radial)*Math.cos(offset)-effective,across=(effective+radial)*Math.sin(offset);
+      const dx=along*Math.cos(angle)-across*Math.sin(angle),dy=along*Math.sin(angle)+across*Math.cos(angle);
+      // A marginal miss catches the outside of the rim on the chosen side.
+      const length=Math.hypot(dx,dy),scale=Math.max(1,(rim+2)/Math.max(length,1e-12));
+      x+=dx*scale;y+=dy*scale;
+    }
+    return {x,y,made,duration:.50+Math.min(.54,distance/610),arc:28+Math.min(70,distance*.22)};
   }
   function flightPos(b,age=b.age){
     const t=clamp(age/b.duration,0,1);
@@ -90,6 +105,6 @@ const Court=(()=>{
   }
   function aimValue(ms,p){return Math.sin(ms*.00285*sweepSpeed(p,'aim'));}
   function powerValue(ms,p){const t=(ms*.00068*sweepSpeed(p,'power'))%2;return t<1?t:2-t;}
-  return {upgradeLabels,sweepSpeed,gain,canMove,defaultDifficulty,powerWidths,teams,athletes,athleteIds,W,H,hoop,stripe,bounds,clamp,dist,radians,rim,dunkRadius,threeLine,beyondThree,shotInfo,trajectory,powerBand,flightPos,backboardTime,queuePos,aimValue,powerValue};
+  return {upgradeLabels,sweepSpeed,gain,canMove,defaultDifficulty,powerWidths,teams,athletes,athleteIds,W,H,hoop,stripe,bounds,clamp,dist,radians,rim,dunkRadius,threeLine,beyondThree,shotInfo,powerSlice,shotChance,trajectory,flightPos,backboardTime,queuePos,aimValue,powerValue};
 })();
 if(typeof module!=='undefined')module.exports=Court;

@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!server.js
+!game.js
+!leaderboard.js
+!progress.js
+!public/
+!public/**

@@ -2,6 +2,7 @@
 const $=s=>document.querySelector(s),C=Court;
 let session;try{session=JSON.parse(sessionStorage.getItem('ko-seat')||'null');}catch{session=null;}
 let state={phase:'lobby',round:0,elapsed:0,active:[],waiting:[],players:[],balls:[],news:[]};
+let spectatingRound=null;
 let connected=false,shotBusy=false,busy=false,stageStamp='',stageAt=0,lastMeter=0,lastEntry='',lastRoster='',lastNews=null;
 function readLocal(key){try{return localStorage.getItem(key);}catch{return null;}}
 const profileKey=name=>'ko-profile-v1:'+name.trim().toLowerCase();
@@ -27,7 +28,7 @@ function saveProfile(p){
  }
 }
 let toastTimer,flashTimer,audioContext,audioOutput,lastSound=null,muted=readLocal('ko-muted')==='1';
-const keys=new Set();let pointer=null,stickX=0,stickY=0,inputBusy=false,previousInput='',lastSent=0;
+const keys=new Set();let inputBusy=false,previousInput='',lastSent=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const me=()=>state.players.find(p=>p.id===session?.id);
 const player=id=>state.players.find(p=>p.id===id);
@@ -67,15 +68,15 @@ async function post(route,body){
 }
 async function act(action,extra={}){
   if(busy)return;busy=true;render();
-  try{await post('/act',{action,...extra});if(menu.open&&['practice','lobby','leave'].includes(action))menu.close();if(action==='leave'){remember(null);render();}}
+  try{await post('/act',{action,...extra});if(menu.open&&['practice','lobby','leave','leavePractice'].includes(action))menu.close();if(action==='leave'){remember(null);loadPreferences(draftName);render();}}
   catch(e){toast(e.message);}finally{busy=false;render();}
 }
 const mayWalk=p=>p&&state.active.includes(p.id)&&C.canMove(p);
 let destination=null,courtPress=null;
-function clearInput(){destination=null;courtPress=null;keys.clear();pointer=null;stickX=stickY=0;$('#stick i').style.transform='';}
+function clearInput(){destination=null;courtPress=null;keys.clear();}
 function direction(){
- let x=stickX+Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
- let y=stickY+Number(keys.has('s')||keys.has('arrowdown'))-Number(keys.has('w')||keys.has('arrowup'));
+ let x=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
+ let y=Number(keys.has('s')||keys.has('arrowdown'))-Number(keys.has('w')||keys.has('arrowup'));
  if(destination){
    const p=me(),dx=destination.x-p.x,dy=destination.y-p.y,d=Math.hypot(dx,dy);
    if(!x&&!y&&d>2){
@@ -91,40 +92,42 @@ async function sendInput(){
  const {x,y}=direction(),signature=p.turn+'/'+x.toFixed(2)+'/'+y.toFixed(2),now=performance.now();
  if(signature===previousInput&&(!(x||y)||now-lastSent<175))return;
  inputBusy=true;lastSent=now;previousInput=signature;
- try{await post('/act',{action:'move',turn:p.turn,x,y});}catch{previousInput='';}finally{inputBusy=false;}
+ try{await post('/act',{action:'move',round:state.round,turn:p.turn,x,y});}catch{previousInput='';}finally{inputBusy=false;}
 }
 function stop(){clearInput();sendInput();}
 window.addEventListener('blur',stop);document.addEventListener('visibilitychange',()=>{lastSound=null;if(document.hidden)stop();else heartbeat();});
-const stick=$('#stick');
-function steer(e){
- if(e.pointerId!==pointer)return;const r=stick.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
- const n=Math.max(r.width*.34,Math.hypot(x,y));stickX=x/n;stickY=y/n;$('#stick i').style.transform='translate('+Math.round(stickX*15)+'px,'+Math.round(stickY*15)+'px)';sendInput();
-}
-stick.addEventListener('pointerdown',e=>{if(pointer!==null||!mayWalk(me()))return;e.preventDefault();destination=null;pointer=e.pointerId;stick.setPointerCapture(pointer);steer(e);});
-stick.addEventListener('pointermove',steer);
-for(const event of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(event,e=>{if(pointer===e.pointerId)stop();});
 const menu=$('#gameMenu'),settingsDialog=$('#settingsDialog');
 const victory=$('#victory'),podium=$('#podium'),upgradePrompt=$('#upgradePrompt'),training=$('#training');
 function openUpgrades(){
  clearInput();
- $('#promptTraining').append(training);
- if(!upgradePrompt.open)upgradePrompt.showModal();
+ if(!upgradePrompt.open){
+   upgradeDraft=null;
+   showTraining(me());
+   upgradePrompt.showModal();
+ }
 }
 
+// A shot key can still be held when elimination moves focus onto a dialog button.
+for(const event of ['keydown','keyup']){
+ window.addEventListener(event,e=>{
+   if(upgradePrompt.open&&(e.code==='Space'||e.key===' ')){
+     e.preventDefault();e.stopPropagation();
+   }
+ },true);
+}
 $('#deferUpgrade').onclick=()=>upgradePrompt.close();
 let victoryStart=0,victoryTimer;
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
-function celebrate(winner,offer){
+function celebrate(winner){
  const stats=winner.buckets+' '+(winner.buckets===1?'basket':'baskets')+' · '+winner.outs+' '+(winner.outs===1?'knockout':'knockouts');
  $('#champName').textContent=winner.name;$('#champStats').textContent=stats+(winner.threes?' · '+winner.threes+' made '+(winner.threes===1?'three':'threes'):'');
  victory.style.setProperty('--jersey',C.teams[winner.team].color);victoryStart=performance.now();
  if(upgradePrompt.open)upgradePrompt.close();
- if(offer)$('#finalTraining').append(training);
  ArcadeArt.podium(podium,winner,0);victory.showModal();
  for(const [i,hz] of [330,415,494,660,588,784].entries())tone(hz,hz,i===5?.4:.14,i*.15);
- clearTimeout(victoryTimer);if(!offer)victoryTimer=setTimeout(()=>{if(victory.open)victory.close();},5500);
+ clearTimeout(victoryTimer);victoryTimer=setTimeout(()=>{if(victory.open)victory.close();},5500);
 }
-victory.addEventListener('close',()=>{clearTimeout(victoryTimer);if($('#finalTraining').contains(training))$('#promptTraining').append(training);render();});
+victory.addEventListener('close',()=>{clearTimeout(victoryTimer);render();});
 $('#viewResults').onclick=()=>victory.close();
 const modalOpen=()=>settingsDialog.open||menu.open||$('#rules').open||victory.open||upgradePrompt.open;
 const moveKeys=['w','a','s','d','arrowleft','arrowright','arrowup','arrowdown'];
@@ -134,17 +137,58 @@ window.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase();if(moveKeys.includes(k)&&mayWalk(me())){e.preventDefault();destination=null;keys.add(k);sendInput();}
 });
 window.addEventListener('keyup',e=>{if(keys.delete(e.key.toLowerCase()))sendInput();});
-async function shoot(){
- const p=me();if(!connected||!p||!state.active.includes(p.id)||!['aim','power'].includes(p.stage)||shotBusy||modalOpen())return;
- wakeSound();const stage=p.stage,stamp=stageStamp,value=lastMeter;shotBusy=true;
- try{await post('/act',{action:stage==='aim'?'aim':'shoot',turn:p.turn,value});
-   tone(stage==='aim'?440:300,stage==='aim'?610:155,.09);
-   if(stage==='aim')clearInput();
- }catch(e){toast(e.message);shotBusy=false;}
- // A successful tap stays consumed until its new stage is received.
- setTimeout(()=>{if(stageStamp===stamp)shotBusy=false;},850);
+let meterStamp='',heldShot=null,holdTimer,openingShotAt=0;
+const shotTracks={aim:$('#aimTrack'),power:$('#powerTrack')};
+function clearShotHold(){
+ clearTimeout(holdTimer);heldShot=null;
 }
-$('#shoot').addEventListener('click',shoot);
+function holdShot(p,value){
+ clearShotHold();
+ heldShot={player:p,value,until:performance.now()+100};
+ holdTimer=setTimeout(()=>{heldShot=null;render();},100);
+}
+function positionNeedle(stage,value){
+ const fraction=stage==='aim'?(value+1)/2:value;
+ shotTracks[stage].querySelector('b').style.left=(100*fraction)+'%';
+}
+const paintedHeat={};
+function showShotHeat(stage,info,aim){
+ const heat=ArcadeArt.shotHeat(info,aim);
+ if(paintedHeat[stage]===heat)return;
+ shotTracks[stage].querySelector('i').style.backgroundImage=heat.css;
+ paintedHeat[stage]=heat;
+}
+function renderShotControls(p,active){
+ const view=heldShot?.player??p,aim=view?.stage==='aim',power=view?.stage==='power';
+ const canShoot=active&&(aim||power),button=$('#shoot');
+ $('#deck').hidden=!canShoot&&$('#practiceReady').hidden;
+ button.hidden=!canShoot;
+ button.disabled=!connected||shotBusy||!!heldShot||performance.now()<openingShotAt;
+ $('#shotBars').hidden=!canShoot||p?.showBars===false;
+ if(!canShoot)return;
+ button.textContent=aim?'Set aim':view.dunk?'Set dunk power':'Set power';
+ shotTracks.power.hidden=!power;
+ shotTracks.aim.hidden=power&&view.dunk;
+ const info=C.shotInfo(view);
+ if(!shotTracks.aim.hidden){
+   showShotHeat('aim',info,null);
+   if(power)positionNeedle('aim',view.aim);
+ }
+ if(power)showShotHeat('power',info,view.aim);
+ if(heldShot)positionNeedle(view.stage,heldShot.value);
+}
+async function shoot(){
+ const p=me();
+ if(!connected||!p||!state.active.includes(p.id)||!['aim','power'].includes(p.stage)||shotBusy||heldShot||meterStamp!==stageStamp||modalOpen())return;
+ const stage=p.stage,stamp=stageStamp,value=lastMeter;
+ shotBusy=true;holdShot(p,value);renderShotControls(p,true);wakeSound();
+ if(stage==='aim')clearInput();
+ try{await post('/act',{action:stage==='aim'?'aim':'shoot',round:state.round,turn:p.turn,value});}
+ catch(e){if(stageStamp===stamp){toast(e.message);shotBusy=false;clearShotHold();render();}}
+}
+$('#shoot').addEventListener('pointerdown',e=>{if(e.button===0)shoot();});
+// Native keyboard and assistive activation can dispatch a click without a pointer.
+$('#shoot').addEventListener('click',e=>{if(e.detail===0)shoot();});
 const court=$('#court');
 function courtPoint(e){
  const rect=court.getBoundingClientRect(),scale=Math.min(rect.width/C.W,rect.height/C.H);
@@ -155,7 +199,8 @@ function courtPoint(e){
  return {x:C.clamp(x,C.bounds.left,C.bounds.right),y:C.clamp(y,C.bounds.top,C.bounds.bottom)};
 }
 court.addEventListener('pointerdown',e=>{
- if(e.button!==0||courtPress||!connected||!state.active.includes(session?.id))return;
+ if(e.button!==0||courtPress||!connected||!state.active.includes(session?.id)||modalOpen())return;
+ if(!mayWalk(me())){if(courtPoint(e))shoot();return;}
  courtPress={id:e.pointerId,stage:stageStamp,x:e.clientX,y:e.clientY};
 });
 court.addEventListener('pointercancel',e=>{if(courtPress?.id===e.pointerId)courtPress=null;});
@@ -165,15 +210,20 @@ window.addEventListener('pointerup',e=>{
  if(e.target!==court||press.stage!==stageStamp||Math.hypot(e.clientX-press.x,e.clientY-press.y)>12||modalOpen())return;
  const point=courtPoint(e);if(!point)return;
  if(mayWalk(me())){
-   destination=point;sendInput();return;
+   destination=point;sendInput();
  }
- shoot();
 });
 document.addEventListener('pointerdown',wakeSound,{once:true});document.addEventListener('keydown',wakeSound,{once:true});
 $('#menuSound').textContent=$('#sound').textContent=muted?'Sound off':'Sound on';
 $('#sound').onclick=()=>{muted=!muted;if(audioOutput)audioOutput.gain.value=muted?0:1;try{localStorage.setItem('ko-muted',muted?'1':'0');}catch{}$('#menuSound').textContent=$('#sound').textContent=muted?'Sound off':'Sound on';if(!muted){wakeSound();tone(330,495,.10);}};
-$('#openMenu').onclick=()=>{stop();menu.showModal();};
+$('#openMenu').onclick=()=>{stop();$('#menuPlayers').open=false;renderGameMenu(me());menu.showModal();};
+$('#menuUpgrades').onclick=openUpgrades;
+$('#menuSettings').onclick=()=>settingsDialog.showModal();
+$('#menuLeave').onclick=()=>act('leavePractice',{round:state.round});
+$('#endPractice').onclick=()=>act('lobby');
 $('#resume').onclick=()=>menu.close();
+$('#spectate').onclick=()=>{spectatingRound=state.round;render();$('#openMenu').focus();};
+$('#spectatorLobby').onclick=()=>{spectatingRound=null;menu.close();render();$('#spectate').focus();};
 $('#menuSound').onclick=()=>$('#sound').click();
 $('#help').onclick=()=>{stop();$('#rules').showModal();};$('#close').onclick=()=>$('#rules').close();
 $('#entry').addEventListener('submit',async e=>{
@@ -186,9 +236,10 @@ $('#entry').addEventListener('submit',async e=>{
    chosenBars=undefined;draftName=result.profile?.name??name;remember({id:result.id,token:result.token});saveProfile(result.profile);render();
  }catch(err){toast(err.message);}finally{busy=false;}
 });
-let draftName=readLocal('ko-last-name')||'',draftDifficulty=C.defaultDifficulty,draftAthlete=null,draftShowBars=true,chosenBars,shownProfile;
+let draftName=readLocal('ko-last-name')||'',draftDifficulty=C.defaultDifficulty,draftAthlete=null,draftShowBars=true,chosenBars,draftUpgrades,shownProfile;
 function loadPreferences(name){
  const saved=readProfile(name);
+ draftUpgrades=saved?.upgrades??{};
  draftShowBars=chosenBars??saved?.showBars??true;
  if(!saved)return;
  draftDifficulty=Object.hasOwn(C.powerWidths,saved.difficulty)?saved.difficulty:C.defaultDifficulty;
@@ -211,72 +262,128 @@ for(const [id,athlete] of Object.entries(C.athletes)){
  button.append(sprite,label);athleteMenu.append(button);
 }
 const statNames={aimWindow:'Aim range',powerWindow:'Shot power range',dunkPower:'Dunk power',speed:'Movement speed'};
-function profileStat(label,multiplier){
- const percent=Math.round(multiplier*100);
- const rating=1+[90,100,105,120].filter(cutoff=>percent>=cutoff).length;
- const bars=Array.from({length:5},(_,i)=>'<i'+(i<rating?' class="lit"':'')+'></i>').join('');
- return '<div><dt>'+label+'</dt><dd role="meter" aria-label="'+label+'" aria-valuemin="1" aria-valuemax="5" aria-valuenow="'+rating+'">'+
-   '<span class="ratingBars" aria-hidden="true">'+bars+'</span><span aria-hidden="true">'+rating+'/5</span></dd></div>';
+const timingStat=stat=>stat==='aimSpeed'||stat==='powerSpeed';
+const statValue=(p,stat)=>timingStat(stat)?C.sweepSpeed(p,stat==='aimSpeed'?'aim':'power'):C.gain(p,stat);
+function withPoint(p,stat,step){
+ return {...p,upgrades:{...p.upgrades,[stat]:(p.upgrades[stat]??0)+step}};
+}
+// Upgrades have no gameplay ceiling. Map the full range onto a fixed ruler
+// with room for future points, independent of the selected athlete or their bank.
+const baseRanges=Object.fromEntries(Object.keys(statNames).map(stat=>{
+ const bases=Object.values(C.athletes).map(athlete=>athlete.base[stat]);
+ return [stat,{min:Math.min(...bases),max:Math.max(...bases)}];
+}));
+function statPosition(stat,value){
+ if(timingStat(stat))return value/(1+value); // Normal sweep speed is centered.
+ const {min,max}=baseRanges[stat],gain=Math.max(0,value-min);
+ return gain/(gain+max-min);
+}
+function statTrack(p,stat,delta=0,showNext=false){
+ const base=statPosition(stat,statValue({...p,upgrades:{}},stat));
+ const current=statPosition(stat,statValue(p,stat));
+ const atDelta=steps=>statPosition(stat,statValue(withPoint(p,stat,steps),stat));
+ const draft=delta?atDelta(delta):current;
+ const segment=(type,a,b)=>'<i class="'+type+'" style="left:'+100*Math.min(a,b)+'%;width:'+100*Math.abs(a-b)+'%"></i>';
+ // On timing stats, reversing a pending step refunds it. Only show directions that cost a point.
+ const nextLower=showNext&&timingStat(stat)&&delta<=0;
+ const nextHigher=showNext&&delta>=0;
+ const description=C.upgradeLabels[stat]+': '+(current===base?'at base':current>base?'above base':'below base')+
+   (delta?(delta>0?', pending increase':', pending decrease'):'')+
+   (showNext?', next point can '+(nextLower&&nextHigher?'decrease or increase':nextLower?'decrease':'increase')+' it':'');
+ return '<span class="statTrack" role="img" aria-label="'+description+'">'+segment('base',0,base)+
+   segment(current<base?'reduction':'earned',base,current)+
+   (delta?segment('pending',current,draft):'')+
+   (nextLower?segment('preview',draft,atDelta(delta-1)):'')+
+   (nextHigher?segment('preview',draft,atDelta(delta+1)):'')+
+   '<i class="tip" style="left:clamp(0px,calc('+100*draft+'% - 1px),calc(100% - 2px))"></i></span>';
+}
+function profileStat(p,stat,label){
+ return '<div><dt>'+label+'</dt><dd>'+statTrack(p,stat)+'</dd></div>';
 }
 const upgradeChoices=$('#upgradeChoices');
-function upgradeButton(stat,label){
- const button=document.createElement('button');button.dataset.stat=stat;
- const name=document.createElement('span');name.textContent=label;
- button.append(name,document.createElement('small'));return button;
-}
-const speedDisplays={};
-for(const meter of ['aim','power']){
- const group=document.createElement('fieldset');group.className='timingUpgrade';
- const stat=meter+'Speed',label=C.upgradeLabels[stat];
- const legend=document.createElement('legend');legend.textContent=label;
- const display=document.createElement('output');speedDisplays[meter]=display;
- group.append(legend);
- for(const step of [-1,1]){
-   const button=document.createElement('button');
-   button.dataset.stat=stat;button.dataset.step=step;button.textContent=step<0?'−':'+';
-   button.setAttribute('aria-label',(step<0?'Decrease ':'Increase ')+label.toLowerCase());
-   if(step===1)group.append(display);
-   group.append(button);
- }
- upgradeChoices.append(group);
-}
+const upgradeRows=[];
 for(const [stat,label] of Object.entries(C.upgradeLabels)){
- if(!upgradeChoices.querySelector('[data-stat="'+stat+'"]'))upgradeChoices.append(upgradeButton(stat,label));
+ const row=document.createElement('fieldset');row.className='upgradeRow';
+ const legend=document.createElement('legend');legend.textContent=label;row.append(legend);
+ function control(step){
+   const button=document.createElement('button');
+   button.type='button';button.dataset.stat=stat;button.dataset.step=step;
+   button.textContent=step<0?'−':'+';
+   const action=timingStat(stat)?(step<0?'Slower':'Faster'):(step<0?'Remove pending point':'Add point');
+   button.setAttribute('aria-label',action+' · '+label);button.title=action;
+   return button;
+ }
+ const minus=control(-1),plus=control(1),bar=document.createElement('div');
+ row.append(minus,bar,plus);upgradeChoices.append(row);upgradeRows.push({stat,minus,plus,bar});
 }
-const upgradeButtons=upgradeChoices.querySelectorAll('[data-stat]');
+let upgradeDraft=null,shownTraining='',confirming=false;
+const draftCost=changes=>Object.values(changes).reduce((sum,delta)=>sum+Math.abs(delta),0);
+function canAdjust(p){
+ return state.phase==='over'||state.phase==='lobby'||p.stage==='sideline'||(state.phase==='live'&&p.stage==='out');
+}
 upgradeChoices.addEventListener('click',e=>{
  const button=e.target.closest('[data-stat]'),p=me();
- if(p&&button&&!button.disabled)act('upgrade',{stat:button.dataset.stat,level:p.upgrades[button.dataset.stat]??0,step:Number(button.dataset.step??1),revision:p.revision});
+ if(!button||button.disabled||!p||!upgradeDraft||confirming)return;
+ const {stat,step}=button.dataset,changes={...upgradeDraft.changes},delta=(changes[stat]??0)+Number(step);
+ if(delta<0&&!timingStat(stat))return;
+ if(delta)changes[stat]=delta;else delete changes[stat];
+ if(draftCost(changes)>p.points)return;
+ upgradeDraft.changes=changes;showTraining(p);
 });
+$('#confirmUpgrade').onclick=async()=>{
+ const draft=upgradeDraft,p=me();
+ if(confirming||!draft||!p||!canAdjust(p)||!connected||!draftCost(draft.changes))return;
+ confirming=true;showTraining(p);
+ try{
+   const {profile}=await post('/act',{action:'upgrade',round:draft.round,revision:draft.revision,changes:draft.changes});
+   const current=me();
+   if(current?.id===profile.id&&current.revision<profile.revision)Object.assign(current,profile);
+   if(upgradePrompt.open)upgradePrompt.close();
+ }catch(e){toast(e.message);}
+ finally{confirming=false;render();}
+};
+upgradePrompt.addEventListener('cancel',e=>{if(confirming)e.preventDefault();});
 function showTraining(p){
  training.hidden=!p;
- if(!p)return;
- const canBuy=state.phase==='over'||state.phase==='lobby'||(state.phase==='live'&&p.stage==='out');
- $('#deferUpgrade').textContent=canBuy&&p.points?'Save for later':'Done';
- $('#bank').textContent=p.points+(p.points===1?' POINT':' POINTS');
- const threes=p.threes?'Made threes: '+p.threes+' (+'+p.threes+' upgrade '+(p.threes===1?'point':'points')+'). ':'';
- const summary=p.place?'Place #'+p.place+' · +'+p.earned+' '+(p.earned===1?'point':'points')+'. ':'';
- $('#award').textContent=summary+threes+(canBuy?'Each adjustment costs 1 point.':'Spend points after elimination or between games.');
- for(const [meter,display] of Object.entries(speedDisplays)){
-   const adjustment=p.upgrades[meter+'Speed'];
-   display.textContent=(adjustment>0?'+':'')+adjustment+' · '+C.sweepSpeed(p,meter).toFixed(2)+'×';
+ if(!p){upgradeDraft=null;return;}
+ if(!upgradeDraft||upgradeDraft.id!==p.id||upgradeDraft.round!==state.round||upgradeDraft.revision!==p.revision){
+   upgradeDraft={id:p.id,round:state.round,revision:p.revision,changes:{}};
  }
- for(const button of upgradeButtons){
-   const level=p.upgrades[button.dataset.stat]??0;button.disabled=!canBuy||p.points===0;
-   if(!button.dataset.step)button.lastChild.textContent='Lv. '+level+(button.disabled?'':'  +');
+ const changes=upgradeDraft.changes,spent=draftCost(changes),remaining=p.points-spent,canBuy=canAdjust(p);
+ const locked=!connected||busy||confirming||!canBuy;
+ $('#lossMessage').hidden=!(state.phase==='live'&&p.stage==='out');
+ $('#deferUpgrade').textContent=spent?'Cancel':canBuy&&p.points?'Save for later':'Done';
+ $('#deferUpgrade').disabled=confirming;
+ const confirm=$('#confirmUpgrade');confirm.hidden=!canBuy||!p.points;confirm.disabled=locked||!spent;
+ confirm.textContent=spent?'Confirm · '+spent+(spent===1?' point':' points'):'Confirm';
+ $('#bank').textContent=remaining+(remaining===1?' POINT':' POINTS')+' AVAILABLE';
+ const threes=p.threes&&['live','over'].includes(state.phase)?'Made threes: '+p.threes+' (+'+p.threes+' upgrade '+(p.threes===1?'point':'points')+'). ':'';
+ const summary=p.place?'Place #'+p.place+' · +'+p.earned+' '+(p.earned===1?'point':'points')+'. ':'';
+ $('#award').textContent=summary+threes+(canBuy?'Adjust your choices, then confirm to spend points.':'Spend points after elimination or between games.');
+ const key=JSON.stringify([p.athlete,p.upgrades,p.points,locked,changes]);
+ if(key===shownTraining)return;
+ shownTraining=key;
+ $('#pendingLegend').hidden=!spent;
+ $('#nextPointLegend').hidden=remaining<=0;
+ for(const {stat,minus,plus,bar} of upgradeRows){
+   const delta=changes[stat]??0;
+   minus.disabled=locked||(!timingStat(stat)&&delta<=0)||(!remaining&&delta<=0);
+   plus.disabled=locked||(!remaining&&delta>=0);
+   bar.innerHTML=statTrack(p,stat,delta,remaining>0);
  }
 }
 $('#roster').addEventListener('click',e=>{
  if(e.target.closest('#openUpgrades')&&me())openUpgrades();
- if(e.target.closest('[data-edit-seat]')&&me()&&state.phase!=='live')settingsDialog.showModal();
+ if(e.target.closest('[data-edit-seat]')&&me()&&canPick(me()))settingsDialog.showModal();
 });
 $('#closeSettings').onclick=()=>settingsDialog.close();
 settingsDialog.addEventListener('close',()=>{
  const trigger=$('[data-edit-seat]');
  if(trigger?.offsetWidth&&!modalOpen())trigger.focus({preventScroll:true});
 });
+const canPick=p=>!p||state.phase!=='live'||p.stage==='sideline';
 function showPreferences(p){
- const available=state.phase!=='live';
+ const available=canPick(p);
  const target=p?$('#seatSettings'):$('#joinSettings');
  const panel=$('#preferences');
  if((!available||!p)&&settingsDialog.open)settingsDialog.close();
@@ -293,11 +400,13 @@ function showPreferences(p){
    if(used!==button.disabled){button.disabled=used;button.querySelector('.pickStatus').textContent=used?'Taken':'';}
    button.setAttribute('aria-pressed',String(id===selected));
  }
- if(shownProfile!==selected){
-   shownProfile=selected;const athlete=C.athletes[selected];
-   $('#baseProfile').innerHTML=athlete?'<b>'+athlete.name+' · starting profile</b><dl>'+
-     Object.entries(statNames).map(([key,label])=>profileStat(label,athlete.base[key])).join('')+'</dl>':'All six players have been picked.';
+ const upgrades=p?.upgrades??draftUpgrades??{},profileStamp=JSON.stringify([selected,upgrades]);
+ if(shownProfile!==profileStamp){
+   shownProfile=profileStamp;const athlete=C.athletes[selected],profile={athlete:selected,upgrades};
+   $('#baseProfile').innerHTML=athlete?'<b>'+athlete.name+'</b><div class="statLegend"><i></i> Base <i class="yellow"></i> Your upgrades</div><dl>'+
+     Object.entries({...statNames,aimSpeed:'Aim speed',powerSpeed:'Power speed'}).map(([stat,label])=>profileStat(profile,stat,label)).join('')+'</dl>':'All six players have been picked.';
  }
+
 }
 $('#showBars').onchange=e=>{
  if(me())act('preferences',{showBars:e.target.checked});
@@ -314,13 +423,19 @@ athleteMenu.addEventListener('click',e=>{
  if(me())act('preferences',{athlete});
  else{draftAthlete=athlete;showPreferences(null);}
 });
-$('#sidebar').addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)act(b.dataset.act,b.dataset.act==='ready'?{ready:!me().ready,round:state.round}:{});});
+$('#sidebar').addEventListener('click',e=>{
+ const action=e.target.closest('[data-act]')?.dataset.act;
+ if(action==='ready')act(action,{ready:!me().ready,round:state.round});
+ else if(action==='returnPractice')act(action,{round:state.round});
+ else if(action)act(action);
+});
 const btn=(action,label,main=true,disabled=false)=>'<button class="'+(main?'action':'minor')+'" data-act="'+action+'"'+(disabled||busy?' disabled':'')+'>'+esc(label)+'</button>';
 function stageName(p){
  if(state.phase!=='live'){
    if(!p.online)return 'AWAY';
    return p.ready?'READY':'NOT READY';
  }
+ if(p.stage==='sideline')return 'NEXT GAME';
  const rank=state.active.indexOf(p.id);
  if(p.stage==='out')return 'KNOCKED OUT';if(p.stage==='winner')return 'WINNER';
  if(rank>=0)return (rank?'CHASER':'SHOOTER');
@@ -328,35 +443,68 @@ function stageName(p){
  return 'IN LINE';
 }
 function entryHTML(p){
- const cap=session?.id===state.lead,live=state.phase==='live',practice=state.phase==='practice',over=state.phase==='over',n=state.players.filter(q=>q.online).length;
- if(!p)return '<h2>'+ (live?'Courtside':'Join the court')+'</h2>'+(live?'<p>Watch the round here. Join when the last player wins.</p>':'<form><label class="label" for="name">Your leaderboard name</label><input id="name" maxlength="16" autocomplete="off" placeholder="Enter your name" required><button class="action"'+(draftAthlete?'':' disabled')+'>Join lineup →</button></form>');
- if(!live){
-   const ready=state.players.filter(q=>q.online&&q.ready).length;
-   const winner=over?player(state.champ):null;
-   const heading=over?esc(winner?.name||'Champion')+' wins!':practice?'Practice':'';
-   const stats=winner?'<p>'+winner.buckets+' baskets · '+winner.outs+' knockouts</p>':'';
-   const startPractice=cap&&!practice?btn('practice','Practice',false):'';
-   const back=cap&&(practice||over)?btn('lobby',practice?'End Practice':'Back to lobby',false):'';
-   return (heading?'<h2>'+heading+'</h2>':'')+stats+'<p>'+ready+' of '+n+' ready'+(n<2?' · Waiting for another player':' · Starts when everyone is ready')+'</p>'+startPractice+back+btn('leave','Leave court',false);
- }
- const rank=state.active.indexOf(p.id);
- if(p.stage==='out')return '<h2>You’re out</h2><p>You finished in place #'+p.place+'.</p>';
- if(rank<0){const ahead=state.waiting.indexOf(p.id);return '<h2>'+(ahead===0?'You’re up next':'In line')+'</h2><p>'+(ahead===0?'Your first shot starts from the stripe when a ball opens up.':ahead+' waiting ahead of you.')+'</p>';}
- const other=player(state.active[1-rank]);
- return '<h2>'+(rank?'Chasing':'At the front')+'</h2><p>'+(rank?'Score before '+esc(other?.name)+' to knock them out.':other?'Score before '+esc(other.name)+' catches you.':'Release your first shot to bring the next player in.')+'</p><div class="label">'+p.buckets+' BASKETS · '+p.outs+' KNOCKOUTS</div>';
+ if(!p&&!draftAthlete)return '<h2>Lineup full</h2><p>All six players are taken.</p>';
+ if(!p)return '<h2>Join the court</h2><form><label class="label" for="name">Your leaderboard name</label><input id="name" maxlength="16" autocomplete="off" placeholder="Enter your name" required><button class="action"'+(draftAthlete?'':' disabled')+'>Join lineup →</button></form>';
+ if(state.phase==='live')return '<p>You’re in the lineup for the next game. Ready opens when this round ends.</p>'+btn('leave','Leave lineup',false);
+ const online=state.players.filter(q=>q.online),ready=online.filter(q=>q.ready).length;
+ const cap=p.id===state.lead,winner=state.phase==='over'?player(state.champ):null;
+ const result=winner?'<h2>'+esc(winner.name)+' wins!</h2><p>'+winner.buckets+' baskets · '+winner.outs+' knockouts</p>':'';
+ return result+'<p>'+ready+' of '+online.length+' ready'+(online.length<2?' · Waiting for another player':' · Starts when everyone is ready')+'</p>'+
+   (state.phase==='practice'?btn('returnPractice','Return to Practice',false):cap?btn('practice','Practice',false):'')+
+   (cap&&state.phase==='practice'?btn('lobby','End practice for everyone',false):'')+
+   (cap&&winner?btn('lobby','Back to lobby',false):'')+btn('leave','Leave lineup',false);
 }
-let sidelineTeam;
+function renderGameMenu(p){
+ const practice=state.phase==='practice';
+ $('#spectatorLobby').hidden=!(state.phase==='live'&&canPick(p));
+ $('#menuTitle').textContent=practice?'Practice':'Knockout';
+ let status='Watching the game';
+ if(practice){
+   const online=state.players.filter(q=>q.online);
+   status=online.length<2?'Waiting for another player':online.filter(q=>q.ready).length+' of '+online.length+' ready for Knockout';
+ }else if(p?.stage==='sideline'){
+   status='Watching · Joined for next game';
+ }else if(p){
+   const rank=state.active.indexOf(p.id),other=player(state.active[1-rank]);
+   if(p.stage==='out')status='Knocked out · Place #'+p.place;
+   else if(rank===1)status=other?'Chasing '+other.name:'Your shot';
+   else if(rank===0)status=other?other.name+' is chasing you':'You shoot first';
+   else status=state.waiting[0]===p.id?'You’re up next':'Waiting in line';
+ }
+ $('#menuStatus').textContent=status;
+ $('#menuSettings').hidden=!practice||!p;
+ $('#menuUpgrades').hidden=!p;
+ $('#menuPoints').textContent=p?p.points+(p.points===1?' point':' points'):'';
+ $('#practiceExit').hidden=!practice||!p;
+ $('#endPractice').hidden=!p||state.lead!==p.id;
+ $('#endPractice').disabled=$('#menuLeave').disabled=busy||!connected;
+ $('#menuCount').textContent=state.players.length;
+ const ids=[...new Set([...state.active,...state.waiting,...state.players.map(q=>q.id)])];
+ const rows=ids.map(player).filter(Boolean).map(q=>{
+   const wins=winsByName.get(q.name.toLowerCase())??0;
+   return '<li><b>'+esc(q.name)+(p?.id===q.id?' (you)':'')+'</b><span>'+stageName(q).toLowerCase()+' · '+wins+(wins===1?' win':' wins')+'</span></li>';
+ }).join('');
+ if(rows!==lastMenuRoster){$('#menuRoster').innerHTML=rows;lastMenuRoster=rows;}
+}
+let lastMenuRoster='';
+let sidelineSupport=[],sidelineKey='';
+function drawSideline(time){
+ const team=state.courtTeam??null,beat=reducedMotion.matches?-1:Math.floor(time/350);
+ const key=[team,sidelineSupport.join(','),beat,$('#crowdSheet').naturalWidth].join('/');
+ if(key===sidelineKey)return;
+ ArcadeArt.sideline($('#arena'),team,sidelineSupport,beat);sidelineKey=key;
+}
 let winsByName=new Map(),lastSidelineSeat=null;
 function drawLineup(order){
- const team=state.courtTeam??null;
- if(sidelineTeam!==team){ArcadeArt.sideline($('#arena'),team);sidelineTeam=team;}
  const seats=order.map(player).filter(Boolean);
  const winsFor=q=>winsByName.get(q.name.toLowerCase())??0;
+ sidelineSupport=seats.filter(q=>q.online).map(q=>[q.team,winsFor(q)]).sort(([a],[b])=>a.localeCompare(b));
+ drawSideline(performance.now());
  const highest=seats.reduce((best,q)=>Math.max(best,winsFor(q)),0);
  const html=seats.map(q=>{
-   const athlete=C.athletes[q.athlete],kit=C.teams[q.team],wins=winsFor(q),status=stageName(q);
-   const settings=session?.id===q.id&&state.phase!=='live'?'<button type="button" data-edit-seat aria-haspopup="dialog" aria-controls="settingsDialog">Settings</button>':'';
-   const ready=settings&&state.phase!=='practice'?btn('ready',q.ready?'Cancel ready':'Ready',true,!connected):'';
+   const athlete=C.athletes[q.athlete],kit=C.teams[q.team],wins=winsFor(q),status=state.phase==='live'&&q.stage!=='sideline'&&q.stage!=='out'?'In Game':stageName(q);
+   const settings=session?.id===q.id&&canPick(q)?'<button type="button" data-edit-seat aria-haspopup="dialog" aria-controls="settingsDialog">Settings</button>':'';
+   const ready=settings&&state.phase!=='live'&&(state.phase!=='practice'||q.stage==='sideline')?btn('ready',q.ready?'Cancel ready':'Ready',true,!connected):'';
    const balance=q.points?' · '+q.points+(q.points===1?' point':' points'):'';
    const upgrades=session?.id===q.id?'<button id="openUpgrades" type="button" aria-haspopup="dialog" aria-controls="upgradePrompt">Upgrades<small>'+balance+'</small></button>':'';
    const portraitAttrs=highest>0&&wins===highest?'data-crowned role="img" aria-label="'+esc(q.name)+' wears the wins leader’s crown"':'aria-hidden="true"';
@@ -385,72 +533,56 @@ function drawLineup(order){
 }
 function render(){
  const p=me(),s=state,playing=['live','practice'].includes(s.phase),active=p&&s.active.includes(p.id)&&playing;
- const immersive=playing&&(s.phase==='live'||!!p)||s.phase==='over'&&victory.open;
+ const canSpectate=s.phase==='live'&&canPick(p);
+ const immersive=s.phase==='live'&&(!canSpectate||spectatingRound===s.round)||!!active||s.phase==='over'&&victory.open;
+ $('#spectate').hidden=!canSpectate||immersive;
  if(document.body.classList.contains('playing')!==immersive){
    document.body.classList.toggle('playing',immersive);
    if(!immersive&&menu.open)menu.close();
-   (immersive?$('#menuContent'):$('.layout')).append($('#sidebar'));
    camera=null;
    if(!immersive)court.style.transform='';
  }
  $('#help').hidden=playing;
  if(playing&&$('#rules').open)$('#rules').close();
  showPreferences(p);showTraining(p);
- $('#currentDifficulty').textContent=p?'Your power difficulty · '+p.difficulty:'';
- $('#openMenu').textContent='Menu · '+s.players.length;
+ if(menu.open)renderGameMenu(p);
  const practiceReady=$('#practiceReady');
  practiceReady.hidden=!(active&&s.phase==='practice'&&s.players.filter(q=>q.online).length>=2);
  practiceReady.disabled=busy||!connected;
  practiceReady.textContent=p?.ready?'Cancel ready':'Ready';
- $('#shotBars').hidden=p?.showBars===false;
  $('#courtStatus').textContent=({lobby:'OPEN COURT',live:'LIVE GAME',practice:'PRACTICE',over:'FINAL'})[s.phase];
  $('#hudClock').textContent=clock(s.elapsed);$('#count').textContent=playing?(s.active.length+s.waiting.length)+' IN LINEUP':s.players.length+' PLAYERS';
- const e=entryHTML(p);if(e!==lastEntry){$('#entry').innerHTML=e;lastEntry=e;if($('#name'))$('#name').value=draftName;}
- const order=s.phase==='live'?[...new Set([...s.active,...s.waiting,...s.players.map(q=>q.id)])]:s.players.map(q=>q.id);
- drawLineup(order);
- $('#deck').hidden=!active;
- let caption=s.phase==='live'?'Watch both balls. A trailing basket knocks the front shooter out.':'First shot from the stripe. Last player standing wins.';
- if(active){
-   if(p.first)caption='Opening shot from the free-throw line.';
-   else if(mayWalk(p))caption=p.stage==='aim'?'Tap court to dribble · Lock aim to shoot.':'Tap a spot to run there, or use the thumbstick.';
-   else if(p.stage==='power')caption='Tap when the white marker reaches green.';
-   else caption='Watch your shot.';
+ if(!immersive){
+   const e=entryHTML(p);if(e!==lastEntry){$('#entry').innerHTML=e;lastEntry=e;if($('#name'))$('#name').value=draftName;}
+   drawLineup(s.players.map(q=>q.id));
  }
- $('#caption').textContent=p?.stage==='out'&&p.points&&s.phase==='live'?'Menu · Spend your upgrade points':caption;
- if(active){
-   const a=p.stage==='aim',power=p.stage==='power',canShoot=a||power;$('#shoot').disabled=!canShoot||!connected;
-   $('#shoot').textContent=a?'Lock aim':power?(p.dunk?'Set power · Dunk':'Set power · Shoot'):p.stage==='rebound'?'Fetch your ball':'Shot in the air';
-   $('#meterLabel').textContent=a?'AIM':power?(p.dunk?'DUNK POWER':'POWER'):p.stage==='rebound'?'REBOUND':'IN FLIGHT';
-   $('#meterHint').textContent=a?(p.first?'Tap when centered':'Pick a spot or lock aim'):power?'Tap in the bright band':'Tap court or use arrows to run';
-   $('#track').style.visibility=canShoot?'visible':'hidden';stick.classList.toggle('idle',!mayWalk(p));
-   if(canShoot){
-     const info=C.shotInfo(p),half=Math.asin(C.rim/info.effective)/info.aimSpread/2;
-     const band=a?[C.clamp(.5-half,0,1),C.clamp(.5+half,0,1)]:C.powerBand(p,p.aim);
-     $('#window').style.left=(band?100*band[0]:0)+'%';$('#window').style.width=(band?100*(band[1]-band[0]):0)+'%';
-     if(!band)$('#meterHint').textContent='Aim wide · release and rebound';
-   }
- }
-
+ renderShotControls(p,active);
 }
 function update(s){
  const old=me(),oldStage=stageStamp,oldRound=state.round,oldPhase=state.phase;
+ const leavingPractice=oldPhase==='practice'&&s.phase==='live'&&state.active.includes(old?.id);
  state=s;playCourtEvents(s);if(oldPhase!=='live'&&s.phase==='live'&&menu.open)menu.close();
  const p=me();saveProfile(p);stageStamp=[s.round,p?.turn,p?.stage].join('/');
+ if(oldRound!==s.round){
+   clearInput();camera=null;meterStamp='';
+   openingShotAt=leavingPractice&&p?.stage==='aim'?performance.now()+350:0;
+ }
  if(oldStage!==stageStamp){
+   if(oldRound!==s.round||old?.id!==p?.id||old?.turn!==p?.turn||p?.dunk!==old?.dunk)clearShotHold();
    const chasing=old?.stage==='flight'&&p?.stage==='rebound'&&old.turn===p.turn&&oldRound===s.round;
    if(chasing){if(courtPress)courtPress.stage=stageStamp;}
    else{destination=null;courtPress=null;}
-   stageAt=performance.now();lastMeter=p?.stage==='aim'?C.aimValue(520,p):0;shotBusy=false;
+   stageAt=Math.max(performance.now(),heldShot?.until??0,openingShotAt);lastMeter=p?.stage==='aim'?C.aimValue(520,p):0;shotBusy=false;
    if(!mayWalk(p))clearInput();
    if(chasing)flash('Rebound!');
-   if(old?.stage==='rebound'&&p?.stage==='aim'){tone(240,330,.08);flash('Your ball');}
+   if(oldRound===s.round&&old?.stage==='rebound'&&p?.stage==='aim'){tone(240,330,.08);flash('Your ball');}
  }
  const n=s.news.at(-1);if(n&&lastNews!==n.id){if(lastNews!==null||oldRound!==s.round){flash(n.text);}lastNews=n.id;}
  if(s.phase!=='over'&&victory.open)victory.close();
  const justLost=p?.place>=2&&(!old?.place||oldRound!==s.round);
  if(upgradePrompt.open&&(!p||oldRound!==s.round||(oldPhase!==s.phase&&['live','practice','lobby'].includes(s.phase))))upgradePrompt.close();
- if(oldPhase==='live'&&s.phase==='over'&&player(s.champ)){
-   celebrate(player(s.champ),p?.points>0&&(justLost||upgradePrompt.open));
+ if(oldPhase==='live'&&s.phase==='over'&&(spectatingRound===oldRound||(old&&old.stage!=='sideline'))&&player(s.champ)){
+   celebrate(player(s.champ));
  }else if(justLost&&s.phase==='live'){
    openUpgrades();
  }
@@ -494,12 +626,16 @@ async function heartbeat(){if(session){try{await post('/act',{action:'ping'});}c
 heartbeat();setInterval(heartbeat,3500);setInterval(sendInput,70);
 function frame(time){
  requestAnimationFrame(frame);if(document.hidden)return;
- const p=me();if(p&&['aim','power'].includes(p.stage)){
+ const p=me();if(p&&!heldShot&&['aim','power'].includes(p.stage)){
    const ms=Math.max(0,time-stageAt);
-   lastMeter=p.stage==='aim'?C.aimValue(ms+520,p):C.powerValue(ms,p);
-   $('#needle').style.left=(100*(p.stage==='aim'?(lastMeter+1)/2:lastMeter))+'%';
+   if(!shotBusy)lastMeter=p.stage==='aim'?C.aimValue(ms+520,p):C.powerValue(ms,p);
+   if(time>=openingShotAt){
+     meterStamp=stageStamp;
+     if(openingShotAt){openingShotAt=0;renderShotControls(p,state.active.includes(p.id));}
+   }
+   positionNeedle(p.stage,lastMeter);
  }
- if(!document.body.classList.contains('playing'))return;
+ if(!document.body.classList.contains('playing')){drawSideline(time);return;}
  if(victory.open&&!reducedMotion.matches&&player(state.champ))ArcadeArt.podium(podium,player(state.champ),time-victoryStart);
  frameCourt(state,time);
  ArcadeArt.draw(state,session?.id,lastMeter,time,destination);
