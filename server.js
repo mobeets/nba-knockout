@@ -14,7 +14,7 @@ function sendStandings(stream){
   stream.write('event: leaderboard\ndata: '+JSON.stringify(leaderboard.standings())+'\n\n');
   streams.set(stream,leaderboard.version);
 }
-const assets=new Map(['index.html','style.css','court.js','art.js','sound.js','client.js','crowd.png','basketball.png','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav'].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
+const assets=new Map(['index.html','style.css','court.js','art.js','sound.js','client.js','crowd.png','player-body.png','player-hair.png','basketball.png','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav'].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
 function broadcast(){
   if(!streams.size)return;
   const msg='data: '+JSON.stringify(game.state())+'\n\n';

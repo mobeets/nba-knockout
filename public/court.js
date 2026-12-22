@@ -8,17 +8,17 @@ const Court=(()=>{
     Mavericks:{border:'#112e50',color:'#398bd0',trim:'#112743'},Bulls:{border:'#221f29',color:'#d83343',trim:'#171923'}
   });
   const athletes=Object.freeze({
-    durant:{heightInches:83,name:'Kevin Durant',team:'Rockets',number:'7',skin:'#a36543',shade:'#76452e',hair:'#352923',
+    durant:{hairStyle:'short',beard:true,size:'medium',heightInches:83,name:'Kevin Durant',team:'Rockets',number:'7',skin:'#a36543',shade:'#76452e',hair:'#352923',
       base:{aimWindow:1.20,powerWindow:1.05,dunkPower:.90,speed:.85}},
-    doncic:{heightInches:80,name:'Luka Dončić',team:'Lakers',number:'77',skin:'#edb496',shade:'#bd856c',hair:'#704d37',
+    doncic:{hairStyle:'swept',beard:true,size:'small',heightInches:80,name:'Luka Dončić',team:'Lakers',number:'77',skin:'#edb496',shade:'#bd856c',hair:'#704d37',
       base:{aimWindow:1.05,powerWindow:1.25,dunkPower:.80,speed:.90}},
-    wembanyama:{heightInches:88,name:'Victor Wembanyama',team:'Spurs',number:'1',skin:'#ba805d',shade:'#8a583e',hair:'#322b27',
+    wembanyama:{hairStyle:'tall',beard:false,size:'large',heightInches:88,name:'Victor Wembanyama',team:'Spurs',number:'1',skin:'#ba805d',shade:'#8a583e',hair:'#322b27',
       base:{aimWindow:.90,powerWindow:.95,dunkPower:1.25,speed:.90}},
-    tatum:{heightInches:80,name:'Jayson Tatum',team:'Celtics',number:'0',skin:'#cf946f',shade:'#a16b50',hair:'#312823',
+    tatum:{hairStyle:'tall',beard:true,size:'small',heightInches:80,name:'Jayson Tatum',team:'Celtics',number:'0',skin:'#cf946f',shade:'#a16b50',hair:'#312823',
       base:{aimWindow:1.05,powerWindow:1.05,dunkPower:.90,speed:1.00}},
-    jordan:{heightInches:78,name:'Michael Jordan',team:'Bulls',number:'23',skin:'#a8694b',shade:'#744533',hair:'#312823',
+    jordan:{hairStyle:'bald',beard:false,size:'small',heightInches:78,name:'Michael Jordan',team:'Bulls',number:'23',skin:'#a8694b',shade:'#744533',hair:'#312823',
       base:{aimWindow:.95,powerWindow:.80,dunkPower:1.10,speed:1.15}},
-    flagg:{heightInches:82,name:'Cooper Flagg',team:'Mavericks',number:'32',skin:'#edb59b',shade:'#bd8670',hair:'#503c34',
+    flagg:{hairStyle:'fringe',beard:false,size:'medium',heightInches:82,name:'Cooper Flagg',team:'Mavericks',number:'32',skin:'#edb59b',shade:'#bd8670',hair:'#503c34',
       base:{aimWindow:.90,powerWindow:.95,dunkPower:.95,speed:1.20}}
   });
   const athleteIds=Object.keys(athletes);

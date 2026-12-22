@@ -82,47 +82,58 @@ const ArcadeArt=(()=>{
     }
     c.restore();
   }
-  // One sprite pixel per inch makes small differences visible on a phone.
-  // Each haircut has a different top edge in the original pixel drawing.
-  const hairTop={durant:43,doncic:44,wembanyama:47,tatum:47,jordan:43,flagg:44};
-  function standingHeight(athlete){return 45+C.athletes[athlete].heightInches-80;}
-  function bodyScale(athlete){return standingHeight(athlete)/hairTop[athlete];}
+  const bodyImage=document.querySelector('#bodySheet'),hairImage=document.querySelector('#hairSheet');
+  const portraits=new Map(),hairFrames={short:0,swept:1,tall:2,fringe:3};
+  function playerStrip(id){
+    if(portraits.has(id))return portraits.get(id);
+    if(!bodyImage.naturalWidth||!hairImage.naturalWidth)return null;
+    const a=C.athletes[id],team=C.teams[a.team];
+    const strip=document.createElement('canvas');strip.width=200;strip.height=64;
+    const paint=strip.getContext('2d');
+    paint.drawImage(bodyImage,0,0);
+    for(let pose=0;pose<5;pose++){
+      function layer(frame){paint.drawImage(hairImage,40*frame,0,40,64,40*pose,0,40,64);}
+      if(a.hairStyle!=='bald')layer(hairFrames[a.hairStyle]);
+      if(a.beard)layer(4);
+    }
+    const rgb=hex=>parseInt(hex.slice(1),16);
+    const primary=rgb(team.color);
+    const highlight=channel=>Math.round(channel+(255-channel)*72/255);
+    const palette=new Map([[0xa8694b,rgb(a.skin)],[0x744533,rgb(a.shade)],[0xd83343,primary],
+      [0x171923,rgb(team.trim)],[0x704d37,rgb(a.hair)],
+      [0xe36d78,(highlight(primary>>16)<<16)|(highlight((primary>>8)&255)<<8)|highlight(primary&255)]]);
+    const pixels=paint.getImageData(0,0,strip.width,strip.height),data=pixels.data;
+    for(let i=0;i<data.length;i+=4){
+      const replacement=palette.get((data[i]<<16)|(data[i+1]<<8)|data[i+2]);
+      if(replacement===undefined)continue;
+      data[i]=replacement>>16;data[i+1]=(replacement>>8)&255;data[i+2]=replacement&255;
+    }
+    paint.putImageData(pixels,0,0);portraits.set(id,strip);return strip;
+  }
+  const sizeHeights={small:42,medium:47,large:52};
+  function standingHeight(athlete){return sizeHeights[C.athletes[athlete].size];}
+  function bodyScale(athlete){return standingHeight(athlete)/46;}
   function player(c,p,self,active,time){
-    const x=Math.round(p.x),y=Math.round(p.y),jersey=C.teams[p.team].color,ink='#282335',{skin,shade,hair}=C.athletes[p.athlete];
-    const phase=time*.013+p.slot,walk=p.moving?Math.sin(phase)*3:0;
+    const x=Math.round(p.x),y=Math.round(p.y),jersey=C.teams[p.team].color;
     const ready=active&&['aim','power'].includes(p.stage),follow=active&&p.stage==='flight';
+    const stride=p.moving?1+(Math.floor(time/150+p.slot)%2):0;
+    const pose=follow?4:ready?3:stride;
     oval(c,x+2,y+2,14,5,'#593e4d58');
     if(active||self){c.beginPath();c.ellipse(x,y+2,16,6,0,0,Math.PI*2);c.strokeStyle=self?'#fff6d6':jersey;c.lineWidth=self?2.5:1.5;c.stroke();}
-    c.save();c.translate(x,y);c.scale(p.face<0?-1:1,bodyScale(p.athlete));
-    function r(a,b,w,h,col){box(c,a,b,w,h,col);}
-    // High-tops, split shorts and a wide-shouldered jersey.
-    for(const s of [-1,1]){const leg=s<0?-7:1,dy=Math.round(s*walk);r(leg,-8+dy,6,8,ink);r(leg+1,-7+dy,4,5,skin);r(leg,-3+dy,6,3,'#eee4cb');r(leg-1,dy,9,3,ink);r(leg,dy,7,1,jersey);}
-    r(-9,-14,18,7,ink);r(-8,-14,6,5,jersey);r(2,-14,6,5,jersey);
-    r(-10,-25,20,13,ink);r(-8,-25,16,12,jersey);r(-8,-14,16,2,C.teams[p.team].trim);r(-6,-24,2,10,'#ffffff48');
-    r(-12,-24,4,9,shade);r(-13,-19,5,5,skin);
-    if(follow||ready){r(8,-25,5,5,shade);r(11,-27,5,6,skin);if(follow)r(12,-32,4,7,skin);}
-    else{r(8,-24,5,8,shade);r(10,-19,5,5,skin);}
-    r(-4,-28,8,5,shade);r(-3,-26,6,2,skin);
-    // Oversized original heads, with different cuts and headbands.
-    r(-8,-43,16,2,ink);r(-10,-41,20,12,ink);r(-7,-30,16,4,ink);
-    r(-8,-40,16,11,skin);r(-6,-29,13,2,shade);r(8,-36,3,5,skin);r(-10,-35,3,5,shade);
-    if(p.athlete==='jordan'){
-      r(-8,-41,16,4,skin);r(-6,-42,10,1,shade);
-    }else{
-      r(-9,-43,17,5,hair);r(-10,-40,3,6,hair);
-      if(p.athlete==='wembanyama'||p.athlete==='tatum'){
-        r(-8,-46,13,4,hair);r(-5,-47,5,2,hair);r(4,-44,5,4,hair);
-      }else if(p.athlete==='flagg'){
-        r(-7,-44,12,4,hair);r(-9,-39,6,2,hair);r(3,-39,3,3,hair);
-      }else if(p.athlete==='doncic'){
-        r(-6,-44,14,3,hair);r(5,-42,4,5,hair);
+    const strip=playerStrip(p.athlete);
+    if(strip){
+      c.save();c.translate(x,y);c.scale(p.face<0?-1:1,bodyScale(p.athlete));
+      c.imageSmoothingEnabled=false;
+      if(stride&&(follow||ready)){
+        // Keep the shooting arm while using the moving legs below the shorts.
+        c.drawImage(strip,pose*40,0,40,45,-20,-55,40,45);
+        c.drawImage(strip,stride*40,45,40,19,-20,-10,40,19);
+      }else{
+        c.drawImage(strip,pose*40,0,40,64,-20,-55,40,64);
       }
-      if(['durant','tatum','doncic'].includes(p.athlete)){
-        r(-6,-30,14,3,hair);r(-8,-33,3,4,hair);r(6,-32,2,3,hair);
-      }
+      if(p.face<0)c.scale(-1,1);
+      text(c,p.number,0,-17,'bold 8px monospace',C.teams[p.team].trim);c.restore();
     }
-    r(-3,-36,4,1,ink);r(5,-36,3,1,ink);r(-1,-35,2,2,ink);r(6,-35,2,2,ink);r(3,-33,3,2,shade);r(1,-29,5,1,ink);
-    c.save();if(p.face<0)c.scale(-1,1);text(c,p.number,0,-16,'bold 8px monospace',C.teams[p.team].trim);c.restore();c.restore();
     if(ready){
       const dribbling=!p.first&&p.stage==='aim',phase=p.dribble||0;
       const height=dribbling?5+15*bodyScale(p.athlete)*Math.abs(Math.cos(Math.PI*phase)):24*bodyScale(p.athlete);
@@ -436,6 +447,11 @@ const ArcadeArt=(()=>{
     }
   }
   function rosterSprite(canvas,athlete,crowned=false){
+    const loading=[bodyImage,hairImage].find(image=>!image.complete);
+    if(loading){
+      loading.addEventListener('load',()=>rosterSprite(canvas,athlete,crowned),{once:true});
+      return;
+    }
     const {team,number}=C.athletes[athlete];
     const c=canvas.getContext('2d'),feet=canvas.height-6;
     player(c,{athlete,team,number,x:18,y:feet,face:1,slot:0},false,false,0);

@@ -36,7 +36,7 @@ If the old host is still running and players have points or upgrades to keep, le
 
 ## Starting profiles
 
-The player picker shows NBA-listed heights. In the pixel art, each inch adds one pixel of standing height on a shared foot line. Height is visual. The picker shows continuous stat bars. Cyan is the athlete’s base, yellow shows your saved adjustments, and the white tick marks the current value. In Upgrades, stripes preview the next point. The percentages below are the exact gameplay values. A larger range gives you more room for error. Dunk power controls the dunk’s green window. Movement speed applies to running and dribbling. Purchased upgrades build on the selected athlete’s starting values and stay with your seat when you switch athletes.
+The player picker shows NBA-listed heights. The game groups the artwork into three heights. Jordan, Dončić and Tatum are small (42 px), Durant and Flagg are medium (47 px), and Wembanyama is large (52 px), measured from the foot anchor to the top of the head. Height is visual. The picker shows continuous stat bars. Cyan is the athlete’s base, yellow shows your saved adjustments, and the white tick marks the current value. In Upgrades, stripes preview the next point. The percentages below are the exact gameplay values. A larger range gives you more room for error. Dunk power controls the dunk’s green window. Movement speed applies to running and dribbling. Purchased upgrades build on the selected athlete’s starting values and stay with your seat when you switch athletes.
 
 | NBA player | Jersey | Aim range | Shot power range | Dunk power | Movement speed |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -46,6 +46,26 @@ The player picker shows NBA-listed heights. In the pixel art, each inch adds one
 | Jayson Tatum | Celtics #0 | 105% | 105% | 90% | 100% |
 | Michael Jordan | Bulls #23 | 95% | 80% | 110% | 115% |
 | Cooper Flagg | Mavericks #32 | 90% | 95% | 95% | 120% |
+
+## Editing the player art
+
+The two transparent PNGs in `public/` each measure 200 × 64 pixels. Set the editor grid to 40 × 64 and use a hard-edged pencil. Count coordinates from the top left of each cell.
+
+- **player-body.png** contains one shared body. Columns are standing, stride A, stride B, holding the ball, and shot follow-through. Face right with the feet anchored at (20, 55). Keep the head aligned across poses so all five use the same hair overlay. For moving shots the game uses rows 45–63 from a stride frame.
+- **player-hair.png** contains four hairstyles (short, swept, tall, fringe) followed by one beard. Each cell has the same origin as a body pose. To edit a style, place a standing body in a temporary layer underneath it, then hide that layer before export. A bald player skips the hair layer. The beard can be switched on independently.
+
+Use the following exact swatches for automatic recoloring. Other colors retain their painted values. The renderer adds the jersey number, ball, crown and shadow.
+
+| Paint | Hex | Game color |
+| --- | --- | --- |
+| Skin | `#A8694B` | Player skin |
+| Skin shadow | `#744533` | Player skin shadow |
+| Jersey | `#D83343` | Team primary |
+| Jersey highlight | `#E36D78` | Lightened team primary |
+| Jersey trim | `#171923` | Team secondary |
+| Hair and beard | `#704D37` | Player hair |
+
+The player profiles in `public/court.js` assign the hairstyle, beard, colors and height tier. Save your edited PNGs over their names in `public/`, restart the host and refresh the browser.
 
 ## Play
 

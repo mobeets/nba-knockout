@@ -258,7 +258,7 @@ for(const [id,athlete] of Object.entries(C.athletes)){
  const sprite=document.createElement('canvas');sprite.width=36;sprite.height=60;sprite.setAttribute('aria-hidden','true');
  ArcadeArt.rosterSprite(sprite,id);
  const label=document.createElement('span');
- label.innerHTML='<b>'+athlete.name+'</b><small>'+athlete.team+' #'+athlete.number+' · '+Math.floor(athlete.heightInches/12)+'′'+(athlete.heightInches%12)+'″</small><small class="pickStatus"></small>';
+ label.innerHTML='<b>'+athlete.name+'</b><small>'+athlete.team+' #'+athlete.number+' · '+Math.floor(athlete.heightInches/12)+'′'+(athlete.heightInches%12)+'″ · '+athlete.size+'</small><small class="pickStatus"></small>';
  button.append(sprite,label);athleteMenu.append(button);
 }
 const statNames={aimWindow:'Aim range',powerWindow:'Shot power range',dunkPower:'Dunk power',speed:'Movement speed'};
