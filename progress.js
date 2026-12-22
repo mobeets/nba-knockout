@@ -11,6 +11,6 @@ function progress(saved){
   return {points:count(saved?.points),upgrades};
 }
 function profile(p){
-  return {id:p.id,revision:p.revision,name:p.name,difficulty:p.difficulty,athlete:p.athlete,showBars:p.showBars!==false,...progress(p)};
+  return {id:p.id,epoch:p.epoch,revision:p.revision,name:p.name,difficulty:p.difficulty,athlete:p.athlete,showBars:p.showBars!==false,...progress(p)};
 }
 module.exports={progress,profile};

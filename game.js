@@ -20,14 +20,32 @@ class Game{
     if(athlete===undefined)athlete=C.athleteIds.find(id=>![...this.players.values()].some(p=>p.athlete===id));
     this.checkPreferences(difficulty,athlete);
     const {team,number}=C.athletes[athlete];
-    const p={id:randomUUID(),name,slot:this.order,athlete,team,number,difficulty,ready:false,shotDifficulty:null,joined:++this.order,seen:Date.now(),buckets:0,threes:0,outs:0,turn:0,
-      ...progress(saved),showBars:showBars!==false,revision:0,place:null,earned:0,
+    this.expireProgress();
+    const row=this.leaderboard.record(name);
+    const p={id:randomUUID(),name,epoch:row.epoch,slot:this.order,athlete,team,number,difficulty,ready:false,shotDifficulty:null,joined:++this.order,seen:Date.now(),buckets:0,threes:0,outs:0,turn:0,
+      ...progress((saved?.epoch??null)===row.epoch?saved:null),showBars:showBars!==false,revision:0,place:null,earned:0,
       stage:'queue',released:false,first:true,dx:0,dy:0,moveUntil:0,face:1,...C.queuePos(this.waiting.length)};
-    this.leaderboard.record(name);this.players.set(p.id,p);
+    this.players.set(p.id,p);
     if(this.phase==='live')p.stage='sideline';
     else if(this.phase==='practice')this.addPracticePlayer(p);
     else{this.waiting.push(p.id);this.placeQueue();}
     return p;
+  }
+  expireProgress(){
+    this.leaderboard.expire(row=>{
+      for(const p of this.players.values()){
+        if(p.name.toLowerCase()===row.name.toLowerCase())this.clearProgress(p,row.epoch);
+      }
+    });
+  }
+  clearProgress(p,epoch){
+    Object.assign(p,progress(null),{epoch,buckets:0,threes:0,outs:0,earned:0});
+    p.revision++;
+  }
+  dropSeat(p){
+    this.clearProgress(p,null);
+    this.leaderboard.forget(p.name);
+    this.players.delete(p.id);
   }
   announce(kind,text){this.news.push({id:++this.newsSeq,kind,text});this.news=this.news.slice(-6);}
   sound(kind,level=1,owner){
@@ -57,13 +75,14 @@ class Game{
     const occupied=this.active.map(id=>this.players.get(id).practiceSpot);
     const slot=spots.findIndex((_,i)=>!occupied.includes(i)),[dx,dy]=spots[slot];
     Object.assign(p,{practiceSpot:slot,x:C.hoop.x+dx,y:C.stripe+dy,face:dx<0?1:-1});
-    this.practiceBall(p);this.active.push(p.id);
+    this.leaderboard.played(p.name);this.practiceBall(p);this.active.push(p.id);
   }
   startRound(lineup,practice){
-    for(const q of this.players.values())if(!this.online(q))this.players.delete(q.id);
+    for(const q of this.players.values())if(!this.online(q))this.dropSeat(q);
     this.phase=practice?'practice':'live';this.round++;this.sounds=[];this.elapsed=0;this.champ=null;this.balls.clear();this.news=[];this.active=[];
     this.waiting=practice?[]:lineup.map(q=>q.id);
     for(const q of lineup){
+      if(!practice)this.leaderboard.played(q.name);
       Object.assign(q,{ready:false,buckets:0,outs:0,threes:0,place:null,earned:0,stage:'queue',
         turn:0,aim:null,shotDifficulty:null,dunk:false,first:true,released:false,dx:0,dy:0,moveUntil:0,dribble:0});
     }
@@ -98,13 +117,14 @@ class Game{
   remove(id){
     const p=this.players.get(id);if(!p)return;
     const playing=this.active.includes(id)||this.waiting.includes(id);
-    this.players.delete(id);this.active=this.active.filter(v=>v!==id);this.waiting=this.waiting.filter(v=>v!==id);this.balls.delete(id);
+    this.dropSeat(p);this.active=this.active.filter(v=>v!==id);this.waiting=this.waiting.filter(v=>v!==id);this.balls.delete(id);
     if(!this.players.size){this.lobby();return;}
     if(this.phase==='live'&&playing)this.announce('out',p.name+' left the court.');
     if(this.phase==='over'&&this.champ===id){this.lobby();return;}
     this.promote();this.placeQueue();
   }
   action(p,b){
+    if(b.action!=='ping')this.expireProgress();
     switch(b.action){
       case 'ping':return;
       case 'ready':
@@ -136,6 +156,18 @@ class Game{
         Object.assign(p,{difficulty,athlete,team,number,showBars});p.revision++;return;
       }
       case 'leave':this.remove(p.id);this.startIfReady();return;
+      case 'leaveCourt':
+        requireGame(b.round===this.round&&['live','practice'].includes(this.phase),'The round changed.');
+        if(this.phase==='live'){
+          if(p.stage==='sideline')return;
+          this.active=this.active.filter(id=>id!==p.id);
+          this.waiting=this.waiting.filter(id=>id!==p.id);
+          this.balls.delete(p.id);
+          Object.assign(p,{stage:'sideline',dx:0,dy:0,moveUntil:0,dunk:false,dribble:0});
+          this.announce('out',p.name+' left the court.');
+          this.promote();return;
+        }
+        // In Practice both the old and new menu action return the player to the sideline.
       case 'leavePractice':
       case 'returnPractice':{
         requireGame(this.phase==='practice'&&b.round===this.round,'Practice has ended.');
@@ -158,14 +190,17 @@ class Game{
     if(b.action==='move'){
       requireGame(Number.isFinite(b.x)&&Number.isFinite(b.y),'Invalid direction.');
       if(!C.canMove(p))return;
+      if(b.x||b.y)this.leaderboard.played(p.name);
       const length=Math.max(1,Math.hypot(b.x,b.y));p.dx=b.x/length;p.dy=b.y/length;p.moveUntil=Date.now()+450;return;
     }
     requireGame(Number.isFinite(b.value),'Invalid meter value.');
     if(b.action==='aim'){
       requireGame(p.stage==='aim','Aim already locked.');
+      this.leaderboard.played(p.name);
       p.shotDifficulty=p.difficulty;p.aim=C.clamp(b.value,-1,1);p.stage='power';p.dx=0;p.dy=0;return;
     }
     requireGame(b.action==='shoot'&&p.stage==='power','Lock your aim first.');
+    this.leaderboard.played(p.name);
     const flight=C.trajectory(p,p.aim,C.clamp(b.value,0,1));
     const bball={owner:p.id,kind:'flight',three:!p.dunk&&C.beyondThree(p),sx:p.x,sy:p.y,tx:C.clamp(flight.x,C.bounds.left,C.bounds.right),ty:C.clamp(flight.y,C.bounds.top,C.bounds.bottom),
       missX:flight.x-C.hoop.x,missY:flight.y-C.hoop.y,age:0,duration:flight.duration,arc:flight.arc,made:flight.made,
@@ -185,7 +220,7 @@ class Game{
     const idx=this.active.indexOf(id);if(idx<0)return;
     this.sound('swish',1,id);
     const p=this.players.get(id),three=this.balls.get(id)?.three;
-    p.buckets++;
+    this.leaderboard.played(p.name);p.buckets++;
     if(three)p.threes++;
     const earnsPoint=three&&this.phase==='live';
     if(earnsPoint){p.points++;p.revision++;}
@@ -197,6 +232,7 @@ class Game{
     if(idx===1){
       const victim=this.players.get(this.active[0]);this.balls.delete(victim.id);victim.stage='out';p.outs++;
       victim.place=this.active.length+this.waiting.length;
+      this.leaderboard.played(victim.name);
       victim.earned=Math.min(3,victim.place-1);victim.points+=victim.earned;victim.revision++;
       this.active=[];this.announce('out',p.name+' knocked out '+victim.name+'!'+bonus);
     }else{this.active.shift();this.announce('make',p.name+(dunk?' dunks!':' scores!')+bonus);}
@@ -222,7 +258,7 @@ class Game{
     Object.assign(b,C.flightPos(b,b.boardTime));
     b.kind='loose';b.looseTime=0;
     b.vx=(b.tx-b.sx)/b.duration*.45;b.vy=-(b.ty-b.sy)/b.duration*.52;
-    b.vz=(9+4*b.arc*(1-2*b.boardTime/b.duration))/b.duration*.48;
+    b.vz=Math.min(0,(9+4*b.arc*(1-2*b.boardTime/b.duration))/b.duration*.48);
     this.players.get(b.owner).stage='rebound';
     this.sound('clang',C.clamp(Math.abs(b.vy)/125,.4,1));
   }
@@ -240,7 +276,7 @@ class Game{
       const oldX=p.x,oldY=p.y;
       const speed=(p.stage==='aim'?90:144)*C.gain(p,'speed');
       p.x=C.clamp(p.x+p.dx*speed*dt,C.bounds.left,C.bounds.right);
-      p.y=C.clamp(p.y+p.dy*speed*dt,C.bounds.top,C.bounds.bottom);
+      p.y=C.clamp(p.y+p.dy*speed*dt,C.playerTop,C.bounds.bottom);
       if(p.stage==='aim'&&(p.x!==oldX||p.y!==oldY)){
         const before=p.dribble||0,after=before+Math.hypot(p.x-oldX,p.y-oldY)/44;
         if(Math.floor(before+.5)<Math.floor(after+.5))this.sound('bounce',.48);
@@ -256,14 +292,25 @@ class Game{
         if(b.dunk){
           const shooter=this.players.get(b.owner),fraction=Math.min(dt,left)/b.duration;
           shooter.x=C.clamp(shooter.x+b.lungeX*fraction,C.bounds.left,C.bounds.right);
-          shooter.y=C.clamp(shooter.y+b.lungeY*fraction,C.bounds.top,C.bounds.bottom);
+          shooter.y=C.clamp(shooter.y+b.lungeY*fraction,C.playerTop,C.bounds.bottom);
         }
         b.age=Math.min(end,b.age+dt);Object.assign(b,C.flightPos(b));
         if(b.age>=end)arrivals.push({b,left});
         continue;
       }
       b.looseTime+=dt;
+      const oldScreenY=b.y-b.z;
       b.x+=b.vx*dt;b.y+=b.vy*dt;b.z+=b.vz*dt;b.vz-=300*dt;
+      const newScreenY=b.y-b.z;
+      if(b.vy<0&&oldScreenY>=C.boardContactY&&newScreenY<C.boardContactY){
+        const remaining=dt*(C.boardContactY-newScreenY)/(oldScreenY-newScreenY);
+        const contactX=b.x-b.vx*remaining,contactZ=b.z-(b.vz+300*dt)*remaining;
+        if(contactZ>=C.ballRadius&&C.onBoard(contactX)){
+          b.x=contactX;b.y=C.boardContactY+contactZ;b.z=contactZ;
+          b.vy*=-.52;b.vx*=.45;b.vz=Math.min(b.vz*.48,0);
+          this.sound('clang',C.clamp(b.vy/125,.4,1));
+        }
+      }
       if(b.z<0){
         if(b.vz<-20)this.sound('bounce',C.clamp(-b.vz/145,.12,1));
         b.z=0;b.vz=Math.abs(b.vz)*.46;if(b.vz<11)b.vz=0;}
@@ -285,7 +332,7 @@ class Game{
   }
   state(){
     return {phase:this.phase,round:this.round,elapsed:this.elapsed,lead:this.lead(),champ:this.champ,courtTeam:this.courtTeam??this.players.values().next().value?.team??null,active:this.active,waiting:this.waiting,news:this.news,soundSeq:this.soundSeq,sounds:this.sounds.filter(e=>this.elapsed-e.at<.65),
-      players:[...this.players.values()].map(p=>({id:p.id,name:p.name,slot:p.slot,athlete:p.athlete,team:p.team,number:p.number,ready:p.ready,place:p.place,earned:p.earned,revision:p.revision,points:p.points,upgrades:p.upgrades,difficulty:p.difficulty,showBars:p.showBars,shotDifficulty:p.shotDifficulty,x:p.x,y:p.y,face:p.face,dribble:p.dribble||0,stage:p.stage,dunk:!!p.dunk,first:p.first,turn:p.turn,aim:p.aim,buckets:p.buckets,threes:p.threes,outs:p.outs,online:this.online(p)})),
+      players:[...this.players.values()].map(p=>({id:p.id,name:p.name,slot:p.slot,epoch:p.epoch,athlete:p.athlete,team:p.team,number:p.number,ready:p.ready,place:p.place,earned:p.earned,revision:p.revision,points:p.points,upgrades:p.upgrades,difficulty:p.difficulty,showBars:p.showBars,shotDifficulty:p.shotDifficulty,x:p.x,y:p.y,face:p.face,dribble:p.dribble||0,stage:p.stage,dunk:!!p.dunk,first:p.first,turn:p.turn,aim:p.aim,buckets:p.buckets,threes:p.threes,outs:p.outs,online:this.online(p)})),
       balls:[...this.balls.values()].map(b=>({owner:b.owner,kind:b.kind,dunkProgress:b.dunk&&b.kind==='flight'?b.age/b.duration:null,x:b.x,y:b.y,z:b.z}))};
   }
 }

@@ -6,9 +6,16 @@ let spectatingRound=null;
 let connected=false,shotBusy=false,busy=false,stageStamp='',stageAt=0,lastMeter=0,lastEntry='',lastRoster='',lastNews=null;
 function readLocal(key){try{return localStorage.getItem(key);}catch{return null;}}
 const profileKey=name=>'ko-profile-v1:'+name.trim().toLowerCase();
+let progressEpochs=null;
 function readProfile(name){
  if(!name)return null;
- try{const saved=JSON.parse(readLocal(profileKey(name)));return saved?.version===1?saved:null;}catch{return null;}
+ try{
+   const saved=JSON.parse(readLocal(profileKey(name)));
+   if(saved?.version!==1)return null;
+   if(progressEpochs&&progressEpochs.get(name.trim().toLowerCase())!==(saved.epoch??null))
+     return {...saved,points:0,upgrades:{}};
+   return saved;
+ }catch{return null;}
 }
 let lastSavedSeat,lastSavedRevision,retrySaveAt=0;
 function saveProfile(p){
@@ -17,7 +24,7 @@ function saveProfile(p){
  try{
    const previous=readProfile(p.name);
    if(previous?.id===p.id&&previous.revision>p.revision)return;
-   const data={version:1,id:p.id,revision:p.revision,name:p.name,points:p.points,upgrades:p.upgrades,
+   const data={version:1,id:p.id,epoch:p.epoch,revision:p.revision,name:p.name,points:p.points,upgrades:p.upgrades,
      difficulty:p.difficulty,athlete:p.athlete,showBars:p.showBars!==false};
    localStorage.setItem(profileKey(p.name),JSON.stringify(data));
    localStorage.setItem('ko-last-name',p.name);
@@ -68,7 +75,7 @@ async function post(route,body){
 }
 async function act(action,extra={}){
   if(busy)return;busy=true;render();
-  try{await post('/act',{action,...extra});if(menu.open&&['practice','lobby','leave','leavePractice'].includes(action))menu.close();if(action==='leave'){remember(null);loadPreferences(draftName);render();}}
+  try{await post('/act',{action,...extra});if(menu.open&&['practice','lobby','leave','leaveCourt'].includes(action))menu.close();if(action==='leave'){remember(null);loadPreferences(draftName);render();}}
   catch(e){toast(e.message);}finally{busy=false;render();}
 }
 const mayWalk=p=>p&&state.active.includes(p.id)&&C.canMove(p);
@@ -196,7 +203,7 @@ function courtPoint(e){
  const x=(e.clientX-rect.left-(rect.width-C.W*scale)/2)/scale;
  const y=(e.clientY-rect.top-(rect.height-C.H*scale)/2)/scale;
  if(x<0||x>C.W||y<0||y>C.H)return null;
- return {x:C.clamp(x,C.bounds.left,C.bounds.right),y:C.clamp(y,C.bounds.top,C.bounds.bottom)};
+ return {x:C.clamp(x,C.bounds.left,C.bounds.right),y:C.clamp(y,C.playerTop,C.bounds.bottom)};
 }
 court.addEventListener('pointerdown',e=>{
  if(e.button!==0||courtPress||!connected||!state.active.includes(session?.id)||modalOpen())return;
@@ -219,7 +226,7 @@ $('#sound').onclick=()=>{muted=!muted;if(audioOutput)audioOutput.gain.value=mute
 $('#openMenu').onclick=()=>{stop();$('#menuPlayers').open=false;renderGameMenu(me());menu.showModal();};
 $('#menuUpgrades').onclick=openUpgrades;
 $('#menuSettings').onclick=()=>settingsDialog.showModal();
-$('#menuLeave').onclick=()=>act('leavePractice',{round:state.round});
+$('#menuLeave').onclick=()=>act('leaveCourt',{round:state.round});
 $('#endPractice').onclick=()=>act('lobby');
 $('#resume').onclick=()=>menu.close();
 $('#spectate').onclick=()=>{spectatingRound=state.round;render();$('#openMenu').focus();};
@@ -232,7 +239,7 @@ $('#entry').addEventListener('submit',async e=>{
    const name=$('#name').value,saved=readProfile(name);
    const showBars=chosenBars??saved?.showBars??true;
    const result=await post('/join',{name,difficulty:draftDifficulty,athlete:draftAthlete,showBars,
-     progress:saved?{points:saved.points,upgrades:saved.upgrades}:undefined});
+     progress:saved?{epoch:saved.epoch,points:saved.points,upgrades:saved.upgrades}:undefined});
    chosenBars=undefined;draftName=result.profile?.name??name;remember({id:result.id,token:result.token});saveProfile(result.profile);render();
  }catch(err){toast(err.message);}finally{busy=false;}
 });
@@ -475,8 +482,8 @@ function renderGameMenu(p){
  $('#menuSettings').hidden=!practice||!p;
  $('#menuUpgrades').hidden=!p;
  $('#menuPoints').textContent=p?p.points+(p.points===1?' point':' points'):'';
- $('#practiceExit').hidden=!practice||!p;
- $('#endPractice').hidden=!p||state.lead!==p.id;
+ $('#menuLeave').hidden=!p||(!practice&&(state.phase!=='live'||p.stage==='sideline'));
+ $('#endPractice').hidden=!practice||!p||state.lead!==p.id;
  $('#endPractice').disabled=$('#menuLeave').disabled=busy||!connected;
  $('#menuCount').textContent=state.players.length;
  const ids=[...new Set([...state.active,...state.waiting,...state.players.map(q=>q.id)])];
@@ -490,7 +497,7 @@ let lastMenuRoster='';
 let sidelineSupport=[],sidelineKey='';
 function drawSideline(time){
  const team=state.courtTeam??null,beat=reducedMotion.matches?-1:Math.floor(time/350);
- const key=[team,sidelineSupport.join(','),beat,$('#crowdSheet').naturalWidth].join('/');
+ const key=[team,sidelineSupport.join(','),beat,$('#crowdSheet').naturalWidth,$('#lobbyImage').naturalWidth,$('#boardImage').naturalWidth].join('/');
  if(key===sidelineKey)return;
  ArcadeArt.sideline($('#arena'),team,sidelineSupport,beat);sidelineKey=key;
 }
@@ -498,7 +505,6 @@ let winsByName=new Map(),lastSidelineSeat=null;
 function drawLineup(order){
  const seats=order.map(player).filter(Boolean);
  const winsFor=q=>winsByName.get(q.name.toLowerCase())??0;
- sidelineSupport=seats.filter(q=>q.online).map(q=>[q.team,winsFor(q)]).sort(([a],[b])=>a.localeCompare(b));
  drawSideline(performance.now());
  const highest=seats.reduce((best,q)=>Math.max(best,winsFor(q)),0);
  const html=seats.map(q=>{
@@ -532,6 +538,7 @@ function drawLineup(order){
  for(const canvas of roster.querySelectorAll('[data-face]'))ArcadeArt.rosterSprite(canvas,canvas.dataset.face,canvas.hasAttribute('data-crowned'));
 }
 function render(){
+ sidelineSupport=state.players.filter(q=>q.online).map(q=>[q.team,winsByName.get(q.name.toLowerCase())??0]).sort(([a],[b])=>a.localeCompare(b));
  const p=me(),s=state,playing=['live','practice'].includes(s.phase),active=p&&s.active.includes(p.id)&&playing;
  const canSpectate=s.phase==='live'&&canPick(p);
  const immersive=s.phase==='live'&&(!canSpectate||spectatingRound===s.round)||!!active||s.phase==='over'&&victory.open;
@@ -595,7 +602,7 @@ function frameCourt(s,now){
  const w=display.clientWidth,h=display.clientHeight;
  if(!w||!h)return;
  // Keep the rim, live shooters and both balls in frame, including high arcs.
- const points=[{x:C.hoop.x,y:C.hoop.y-38}];
+ const points=[{x:C.hoop.x,y:ArcadeArt.hoopTop}];
  for(const q of s.players)if(s.active.includes(q.id))points.push(q,{x:q.x,y:q.y-ArcadeArt.standingHeight(q.athlete)-5});
  for(const ball of s.balls)points.push(ball,{x:ball.x,y:ball.y-ball.z});
  const xs=points.map(pt=>pt.x),ys=points.map(pt=>pt.y);
@@ -617,7 +624,10 @@ function frameCourt(s,now){
 }
 const stream=new EventSource('/events');
 stream.addEventListener('leaderboard',event=>{
- winsByName=new Map(JSON.parse(event.data).map(row=>[row.name.toLowerCase(),row.wins]));
+ const rows=JSON.parse(event.data);
+ winsByName=new Map(rows.map(row=>[row.name.toLowerCase(),row.wins]));
+ progressEpochs=new Map(rows.map(row=>[row.name.toLowerCase(),row.epoch??null]));
+ draftUpgrades=readProfile(draftName)?.upgrades??{};
  render();
 });
 stream.onmessage=e=>{connected=true;$('#linkState').textContent='LAN online';update(JSON.parse(e.data));};
@@ -638,6 +648,6 @@ function frame(time){
  if(!document.body.classList.contains('playing')){drawSideline(time);return;}
  if(victory.open&&!reducedMotion.matches&&player(state.champ))ArcadeArt.podium(podium,player(state.champ),time-victoryStart);
  frameCourt(state,time);
- ArcadeArt.draw(state,session?.id,lastMeter,time,destination);
+ ArcadeArt.draw(state,session?.id,lastMeter,time,destination,sidelineSupport,reducedMotion.matches?-1:Math.floor(time/350));
 }
 requestAnimationFrame(frame);render();

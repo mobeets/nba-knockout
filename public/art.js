@@ -2,73 +2,50 @@
 const ArcadeArt=(()=>{
   const C=Court,canvas=document.querySelector('#court'),ctx=canvas.getContext('2d'),floor=document.createElement('canvas');
   floor.width=C.W;floor.height=C.H;const art=floor.getContext('2d');
-  let seed=8027;function rnd(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
   function box(c,x,y,w,h,col){c.fillStyle=col;c.fillRect(Math.round(x),Math.round(y),w,h);}
   function line(c,x,y,u,v,col,width=1){c.strokeStyle=col;c.lineWidth=width;c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke();}
-  function arc(c,x,y,r,start,end,col,width=1){c.beginPath();c.arc(x,y,r,start,end);c.strokeStyle=col;c.lineWidth=width;c.stroke();}
   function oval(c,x,y,rx,ry,col){c.beginPath();c.ellipse(x,y,rx,ry,0,0,2*Math.PI);c.fillStyle=col;c.fill();}
   function poly(c,pts,col){c.fillStyle=col;c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fill();}
-  function rect(c,x,y,w,h,col,weight){c.strokeStyle=col;c.lineWidth=weight;c.strokeRect(x,y,w,h);}
   function text(c,str,x,y,style,fill,align='center'){c.font=style;c.fillStyle=fill;c.textAlign=align;c.fillText(str,x,y);}
-  function crowd(){
-    box(art,0,0,600,440,'#24243b');
-    const jackets=['#665578','#da785f','#46a1a3','#d6aa63','#675db2','#98537f','#454c80'],faces=['#d9975f','#a36a50','#edb788','#915946'];
-    for(let row=0;row<2;row++){
-      box(art,0,6+row*9,600,2,'#524659');
-      for(let x=row?5:-2;x<603;x+=9){
-        const y=2+row*9+Math.floor(rnd()*2),j=jackets[Math.floor(rnd()*jackets.length)];
-        box(art,x,y+3,7,4,j);box(art,x+1,y,4,4,faces[Math.floor(rnd()*faces.length)]);box(art,x+1,y,4,1,'#362b3b');
-        if(rnd()<.2)box(art,x+6,y+1,2,3,j);
-      }
-    }
-    box(art,0,20,600,4,'#10172d');box(art,0,24,600,2,'#8386a5');
-  }
+  const courtImage=document.querySelector('#courtSheet');
   function floorArt(team){
-    seed=8027;
-    const kit=C.teams[team],border=kit?.border,paint=kit?.color,trim=kit?.trim;
-    crowd();
-    const wood=['#d49a63','#d99e65','#dca770','#dca46a','#d49b69','#dfaa74','#d9a26b'];
-    for(let row=0;row<39;row++){
-      const y=26+row*10;let x=12-Math.floor(rnd()*77);
-      while(x<587){const w=45+Math.floor(rnd()*52);const left=Math.max(12,x),right=Math.min(588,x+w);
-        if(right>left){box(art,left,y,right-left,10,wood[Math.floor(rnd()*wood.length)]);box(art,left,y,right-left,1,'#c88d5c');box(art,left,y,1,10,'#bb8458');
-          for(let n=0;n<2;n++)box(art,left+2+rnd()*Math.max(0,right-left-15),y+2+rnd()*6,Math.min(13,right-left),1,'#ffe4ac29');}
-        x+=w;
+    art.clearRect(0,0,C.W,C.H);
+    art.drawImage(courtImage,0,0);
+    const kit=C.teams[team];
+    if(kit){
+      const rgb=hex=>parseInt(hex.slice(1),16);
+      const primary=rgb(kit.color),trim=rgb(kit.trim),border=rgb(kit.border);
+      const mix=(a,b,amount)=>[16,8,0].reduce((color,shift)=>{
+        const from=(a>>shift)&255,to=(b>>shift)&255;
+        return color|(Math.round(from+(to-from)*amount)<<shift);
+      },0);
+      const stripe=mix(primary,trim,56/255);
+      const palette=new Map([[0x276079,border],[0x21576d,border],[0x24566d,border],
+        [0x358b92,primary],[0xc08356,primary],[0xc87d50,primary],[0xf6dfae,trim],
+        [0x60a29c,stripe],[0xb7cbb6,mix(primary,trim,170/255)],[0xc5d3b9,mix(stripe,trim,170/255)]]);
+      const pixels=art.getImageData(0,0,C.W,C.H),d=pixels.data;
+      for(let i=0;i<d.length;i+=4){
+        const color=palette.get((d[i]<<16)|(d[i+1]<<8)|d[i+2]);
+        if(color===undefined)continue;
+        d[i]=color>>16;d[i+1]=(color>>8)&255;d[i+2]=color&255;
       }
+      art.putImageData(pixels,0,0);
     }
-    box(art,12,26,576,11,border??'#276079');box(art,12,37,12,368,border??'#21576d');box(art,576,37,12,368,border??'#21576d');box(art,12,405,576,18,border??'#24566d');
-    box(art,0,423,600,17,'#23283c');
-    rect(art,24,37,552,368,'#fff1cd',2);
-    box(art,242,38,116,C.stripe-38,paint??'#358b92');for(let x=243;x<358;x+=13)box(art,x,39,1,184,kit?trim+'38':'#60a29c');
-    rect(art,242,37,116,C.stripe-37,'#fff0c9',2);
-    arc(art,300,C.stripe,58,0,Math.PI,'#fff0c9',2);art.setLineDash([5,6]);arc(art,300,C.stripe,58,Math.PI,Math.PI*2,trim??'#f8ebc7aa',2);art.setLineDash([]);
-    for(const side of [-1,1])for(const y of [106,133,155,177])line(art,300+side*58,y,300+side*65,y,'#fff0c9',2);
-    const three=C.threeLine;
-    for(const x of [three.x-three.r,three.x+three.r])line(art,x,38,x,three.y,'#fff0c9',2);
-    arc(art,three.x,three.y,three.r,0,Math.PI,'#fff0c9',2);
-    arc(art,300,78,31,0,Math.PI,'#e3ebcb',2);
-    // Original center-court basketball bolt, printed into the parquet.
-    art.save();art.translate(300,405);art.beginPath();art.rect(-73,-73,146,73);art.clip();oval(art,0,0,52,52,paint??'#c08356');arc(art,0,0,52,0,Math.PI*2,'#fff0c9',2);
-    poly(art,[[-11,-39],[10,-39],[1,-19],[18,-19],[-12,10],[-6,-9],[-22,-9]],trim??'#f6dfae');art.restore();
     text(art,team?team.toUpperCase()+'   •   HOME COURT':'R E C   A R C A D E',300,417,'bold 9px monospace','#efdfbf');
-    for(const x of [15,539]){for(let i=0;i<5;i++)poly(art,[[x+i*9,429],[x+i*9+5,429],[x+i*9+1,435],[x+i*9-4,435]],paint??'#c87d50');}
-    box(art,267,25,66,5,'#22374b');box(art,275,26,50,2,'#eb985e');
-    // Basket support and its shadow on the floor.
-    poly(art,[[291,30],[302,30],[312,79],[302,80]],'#183e544a');
-    box(art,296,31,8,24,'#343947');box(art,298,31,3,21,'#74818c');
+
   }
   let paintedTeam;
-  function hoop(){
-    const x=C.hoop.x,y=C.hoop.y-22;
-    box(ctx,x-28,y-12,56,5,'#293448');box(ctx,x-27,y-14,54,3,'#e4ebd4');box(ctx,x-14,y-12,28,3,'#d7aa8f');
-    poly(ctx,[[x-10,y],[x-6,y+12],[x+6,y+12],[x+10,y]],'#ece9cf81');
-    for(let i=-8;i<=8;i+=4){line(ctx,x+i,y+1,x+i*.45+2,y+11,'#f8efd6',1);line(ctx,x+i,y+1,x+i*.45-3,y+10,'#b7d4d0',1);}
-    oval(ctx,x,y,12,6,'#873c32');oval(ctx,x,y-1,9,3.8,'#355866');ctx.beginPath();ctx.ellipse(x,y-1,11,5,0,0,Math.PI*2);ctx.strokeStyle='#ff843e';ctx.lineWidth=2.5;ctx.stroke();
+  const hoopImage=document.querySelector('#hoopSheet');
+  const hoopTop=C.hoopTop; // The rim center sits at (32, 31) in either frame.
+  function hoop(front=false){
+    if(!hoopImage.naturalWidth)return;
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(hoopImage,front?64:0,0,64,45,C.hoop.x-32,hoopTop,64,45);
   }
-  const ballSprite=document.querySelector('#ballSprite'),courtBallRadius=7;
+  const ballSprite=document.querySelector('#ballSprite'),courtBallRadius=C.ballRadius;
   const ballFlipped=travel=>Math.floor(travel/36)%2===1;
-  function ball(c,x,y,r,ring,flipped=false){
-    x=Math.round(x);y=Math.round(y);if(ring){c.beginPath();c.arc(x,y,r+2,0,Math.PI*2);c.strokeStyle=ring;c.lineWidth=2;c.stroke();}
+  function ball(c,x,y,r,flipped=false){
+    x=Math.round(x);y=Math.round(y);
     c.save();c.translate(x,y);
     if(flipped)c.scale(1,-1);
     if(ballSprite.complete&&ballSprite.naturalWidth){
@@ -119,7 +96,7 @@ const ArcadeArt=(()=>{
     const stride=p.moving?1+(Math.floor(time/150+p.slot)%2):0;
     const pose=follow?4:ready?3:stride;
     oval(c,x+2,y+2,14,5,'#593e4d58');
-    if(active||self){c.beginPath();c.ellipse(x,y+2,16,6,0,0,Math.PI*2);c.strokeStyle=self?'#fff6d6':jersey;c.lineWidth=self?2.5:1.5;c.stroke();}
+    if(self||(active&&!ready)){c.beginPath();c.ellipse(x,y+2,16,6,0,0,Math.PI*2);c.strokeStyle=self?'#fff6d6':jersey;c.lineWidth=self?2.5:1.5;c.stroke();}
     const strip=playerStrip(p.athlete);
     if(strip){
       c.save();c.translate(x,y);c.scale(p.face<0?-1:1,bodyScale(p.athlete));
@@ -134,11 +111,11 @@ const ArcadeArt=(()=>{
       if(p.face<0)c.scale(-1,1);
       text(c,p.number,0,-17,'bold 8px monospace',C.teams[p.team].trim);c.restore();
     }
-    if(ready){
-      const dribbling=!p.first&&p.stage==='aim',phase=p.dribble||0;
-      const height=dribbling?5+15*bodyScale(p.athlete)*Math.abs(Math.cos(Math.PI*phase)):24*bodyScale(p.athlete);
-      ball(c,x+p.face*13,y-height,courtBallRadius,jersey,dribbling&&phase>=.5);
-    }
+  }
+  function heldBall(p){
+    const dribbling=!p.first&&p.stage==='aim',phase=p.dribble||0;
+    const height=dribbling?5+15*bodyScale(p.athlete)*Math.abs(Math.cos(Math.PI*phase)):24*bodyScale(p.athlete);
+    ball(ctx,p.x+p.face*13,p.y-height,courtBallRadius,dribbling&&phase>=.5);
   }
   function nameplates(figures,id,active){
     const occupied=[];
@@ -170,7 +147,7 @@ const ArcadeArt=(()=>{
     const lo=C.clamp(center-span,0,1),hi=C.clamp(center+span,0,1),stops=[];
     function add(t){
       const chance=mode==='aim'?C.shotChance(info,2*t-1):C.shotChance(info,aim,t);
-      stops.push([t,'rgba(109,235,191,'+chance.toFixed(4)+')']);
+      stops.push([t,'rgba(255,171,91,'+chance.toFixed(4)+')']);
     }
     if(lo>0)add(0);
     for(let i=0;i<=48;i++)add(C.clamp(lo+(hi-lo)*i/48,0,1));
@@ -184,7 +161,7 @@ const ArcadeArt=(()=>{
     const ux=Math.cos(angle),uy=Math.sin(angle),x=p.x,y=p.y-18*bodyScale(p.athlete);
     ctx.save();ctx.translate(x,y);ctx.rotate(angle);
     const chance=power?C.shotChance(info,p.aim,meter):C.shotChance(info,meter);
-    const color='rgb('+Math.round(248-142*chance)+','+Math.round(216+19*chance)+','+Math.round(150+41*chance)+')';
+    const color='rgb('+Math.round(248+7*chance)+','+Math.round(216-45*chance)+','+Math.round(150-59*chance)+')';
     let tip=Math.min(info.distance*.76,92);
     if(power){
       const limitX=(ux>0?C.W-6-x:x-6)/Math.max(.001,Math.abs(ux));
@@ -212,9 +189,9 @@ const ArcadeArt=(()=>{
       if(event.id<=lastNetEvent)continue;
       lastNetEvent=event.id;
       if(event.kind!=='swish'||s.elapsed-event.at>.25)continue;
-      const previous=ballPos.get(event.owner),owner=s.players.find(q=>q.id===event.owner);
+      const previous=ballPos.get(event.owner);
       netDrops.push({start:now,x:previous?.x??C.hoop.x,y:previous?previous.y-previous.z:C.hoop.y-22,
-        travel:previous?.travel??0,color:C.teams[owner?.team]?.color});
+        travel:previous?.travel??0});
     }
   }
   function drawMakes(now){
@@ -224,20 +201,20 @@ const ArcadeArt=(()=>{
       const age=now-drop.start,t=C.clamp(age/70,0,1),fall=C.clamp((age-70)/140,0,1);
       const x=drop.x+(C.hoop.x-drop.x)*t;
       const travel=drop.travel+Math.hypot(C.hoop.x-drop.x,y-drop.y)*t+12*fall;
-      ball(ctx,x,drop.y+(y-drop.y)*t+12*fall,courtBallRadius-fall,drop.color,ballFlipped(travel));
-      if(fall>0){
-        ctx.beginPath();ctx.ellipse(C.hoop.x,y-1,11,5,0,0,Math.PI);
-        ctx.strokeStyle='#ff843e';ctx.lineWidth=2.5;ctx.stroke();
-      }
+      ball(ctx,x,drop.y+(y-drop.y)*t+12*fall,courtBallRadius-fall,ballFlipped(travel));
+      if(fall>0)hoop(true);
     }
   }
-  function draw(s,id,meter,now,destination){
+  function draw(s,id,meter,now,destination,support=[],beat=-1){
     const dt=Math.min(.08,(now-lastTime)/1000||0);lastTime=now;const k=1-Math.exp(-32*dt);
     if(roundKey!==s.phase+s.round){poses.clear();ballPos.clear();roundKey=s.phase+s.round;}
     captureMakes(s,now);
     const team=s.courtTeam??null;
-    if(team!==paintedTeam){floorArt(team);paintedTeam=team;}
+    if(team!==paintedTeam&&courtImage.naturalWidth){floorArt(team);paintedTeam=team;}
     ctx.drawImage(floor,0,0);
+    updateFanSeats(C.W,support,2);
+    ctx.imageSmoothingEnabled=false;
+    for(let row=0;row<2;row++)drawFanRow(ctx,row,2+row*9,beat);
     if(destination){
       const {x,y}=destination;
       oval(ctx,x,y,8,4,'#29263d');oval(ctx,x,y,6,2,'#f6df9b');oval(ctx,x,y,4,1,'#29263d');
@@ -281,16 +258,24 @@ const ArcadeArt=(()=>{
     });
     nameplates(figures,id,s.active);
     if(!inPlay&&figures.length)ball(ctx,figures[0].x+13,figures[0].y-15,courtBallRadius);
+    // Finish every ring before painting any controlled or loose ball.
     for(const b of balls){
-      const owner=s.players.find(p=>p.id===b.owner),color=C.teams[owner.team].color;
-      ball(ctx,b.x,b.y-b.z,courtBallRadius,color,ballFlipped(b.travel));
+      const owner=s.players.find(p=>p.id===b.owner);
+      ctx.beginPath();ctx.arc(b.x,b.y-b.z,courtBallRadius+2,0,Math.PI*2);
+      ctx.strokeStyle=C.teams[owner.team].color;ctx.lineWidth=2;ctx.stroke();
+      if(b.kind==='loose'&&b.owner===id){
+        ctx.beginPath();ctx.ellipse(b.x,b.y+2,13,5,0,0,Math.PI*2);ctx.strokeStyle='#fff5cc';ctx.stroke();
+      }
+    }
+    for(const p of figures)if(s.active.includes(p.id)&&['aim','power'].includes(p.stage))heldBall(p);
+    for(const b of balls){
+      const owner=s.players.find(p=>p.id===b.owner);
+      ball(ctx,b.x,b.y-b.z,courtBallRadius,ballFlipped(b.travel));
       if(balls.length>1){
         const x=b.x+10,y=b.y-b.z-3;
         box(ctx,x-7,y-8,14,10,'#202337');text(ctx,owner.number,x,y,'bold 8px monospace','#ffffff');
       }
-      if(b.kind==='loose'&&b.owner===id){
-        ctx.beginPath();ctx.ellipse(b.x,b.y+2,13,5,0,0,Math.PI*2);ctx.strokeStyle='#fff5cc';ctx.stroke();
-      }
+
     }
     drawMakes(now);
     if(me&&['aim','power'].includes(me.stage)&&s.active.includes(id))shotArrow(me,meter);
@@ -320,6 +305,15 @@ const ArcadeArt=(()=>{
   }
   const fanSkins=[0xf1c5a1,0xc88c60,0x865338],fanHair=[0xe7c362,0x87553b,0x332d34];
   const fanTeams=Object.values(C.teams);
+  const fanLooks=new Map();
+  function appearanceForSeat(seat){
+    if(!fanLooks.has(seat)){
+      const skin=fanSkins[Math.floor(Math.random()*fanSkins.length)];
+      const hair=fanHair[Math.floor(Math.random()*fanHair.length)];
+      fanLooks.set(seat,{skin,hair});
+    }
+    return fanLooks.get(seat);
+  }
   function assignFanShirts(count,support){
     const shirts=[];
     const randomCount=support.length?Math.round(count*.05):count;
@@ -345,11 +339,11 @@ const ArcadeArt=(()=>{
     return shirts;
   }
   let fanLayoutKey='',fanRows=[];
-  function updateFanSeats(width,support){
-    const key=width+'|'+support.map(([team,wins])=>team+':'+wins).join(',');
+  function updateFanSeats(width,support,rowCount){
+    const key=width+'|'+rowCount+'|'+support.map(([team,wins])=>team+':'+wins).join(',');
     if(key===fanLayoutKey)return;
     fanLayoutKey=key;
-    fanRows=Array.from({length:5},(_,row)=>{
+    fanRows=Array.from({length:rowCount},(_,row)=>{
       const seats=[];
       for(let i=-1;i<width/12;i++){
         const x=i*12+(row%2)*6;
@@ -377,74 +371,59 @@ const ArcadeArt=(()=>{
     const tinted=paint.createImageData(sheet.width,sheet.height);
     tinted.data.set(sourceFans.data);
     const shirtColor=parseInt(shirt.slice(1),16);
+    // Explicit keys keep similarly colored skin and hair on separate palettes.
+    const palette=new Map([[0xf6d59c,skin],[0xebe282,hair],[0x000000,shirtColor],
+      [0xe8caaf,skin],[0xf6dc78,hair]]); // Earlier crowd sheets.
     for(let i=0;i<tinted.data.length;i+=4){
       if(!tinted.data[i+3])continue;
-      const red=sourceFans.data[i];
-      // The lossless sheet uses black, tan and blonde as palette keys.
-      const color=red===0?shirtColor:red===232?skin:red===246?hair:null;
-      if(color===null)continue;
+      const rgb=(sourceFans.data[i]<<16)|(sourceFans.data[i+1]<<8)|sourceFans.data[i+2];
+      const color=palette.get(rgb);
+      if(color===undefined)continue;
       tinted.data[i]=(color>>>16)&255;tinted.data[i+1]=(color>>>8)&255;tinted.data[i+2]=color&255;
     }
     paint.putImageData(tinted,0,0);tintedFans.set(key,sheet);return sheet;
   }
-  function sideline(canvas,team,support=[],beat=-1){
+  function drawFanRow(c,row,y,beat){
+    for(const {x,seat,shirt} of fanRows[row]){
+      const type=(seat>>>4)%3,{skin,hair}=appearanceForSeat(seat);
+      const sheet=fanSheet(shirt,skin,hair);
+      if(!sheet)continue;
+      // The supplied sheet has the raised arms on the left, resting pose on the right.
+      const waving=beat>=0&&(beat+(seat>>>14))%(8+(seat%13))<2;
+      c.drawImage(sheet,waving?0:12,type*12,12,12,x,y-3-(seat%2),12,12);
+    }
+  }
+  const lobbyImage=document.querySelector('#lobbyImage'),boardImage=document.querySelector('#boardImage');
+  const lobbyLayers=new Map();
+  function lobbyLayer(image,team){
+    if(!image.naturalWidth)return null;
     const kit=C.teams[team];
-    const c=canvas.getContext('2d'),w=canvas.width,h=canvas.height,mid=w/2;
-    box(c,0,0,w,h,'#151b30');
-    // The rafters and banks of lamps repeat out to the edges of the wide desktop view.
-    for(let x=0;x<w;x+=40){
-      line(c,x,0,x+20,15,'#3a4054',2);line(c,x+20,15,x+40,0,'#34394f',2);
-      if(x%80===0){
-        poly(c,[[x+8,9],[x+22,9],[x+60,75],[x-25,75]],'#ffebba0a');
-        for(let i=0;i<4;i++)box(c,x+5+i*5,7,4,3,'#fff0bd');
-      }
+    if(!kit)return image;
+    const cached=lobbyLayers.get(image);
+    if(cached?.team===team)return cached.canvas;
+    const canvas=document.createElement('canvas');
+    canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+    const paint=canvas.getContext('2d');
+    paint.drawImage(image,0,0);
+    const pixels=paint.getImageData(0,0,canvas.width,canvas.height),d=pixels.data;
+    const primary=parseInt(kit.color.slice(1),16),secondary=parseInt(kit.trim.slice(1),16);
+    const palette=image===lobbyImage?new Map([[0x2e37b2,primary],[0xaf2b3b,secondary]]):
+      new Map([[0x6acdc4,primary],[0xed8e4c,primary]]);
+    for(let i=0;i<d.length;i+=4){
+      const color=palette.get((d[i]<<16)|(d[i+1]<<8)|d[i+2]);
+      if(color===undefined)continue;
+      d[i]=color>>16;d[i+1]=(color>>8)&255;d[i+2]=color&255;
     }
-    updateFanSeats(w,support);
-    c.imageSmoothingEnabled=false;
-    for(let row=0;row<5;row++){
-      const y=23+row*12;
-      box(c,0,y+7,w,5,row%2?'#424056':'#383d55');
-      for(const {x,seat,shirt} of fanRows[row]){
-        const type=(seat>>>4)%3,skin=fanSkins[(seat>>>10)%3],hair=fanHair[(seat>>>17)%3];
-        const sheet=fanSheet(shirt,skin,hair);
-        if(!sheet)continue;
-        // The supplied sheet has the raised arms on the left, resting pose on the right.
-        const waving=beat>=0&&(beat+(seat>>>14))%(8+(seat%13))<2;
-        c.drawImage(sheet,waving?0:12,type*12,12,12,x,y-3-(seat%2),12,12);
-      }
-    }
-    // The hanging board has its own chunky, hand-lettered pixel alphabet.
-    const boardX=mid-86;
-    for(const x of [boardX+14,mid+71])box(c,x,0,2,11,'#788196');
-    box(c,boardX-2,9,176,39,'#151a2a');box(c,boardX,8,172,36,'#52546b');
-    box(c,boardX+2,10,168,32,'#101c32');box(c,boardX+4,12,164,1,kit?.color??'#6acdc4');
-    box(c,boardX+4,39,164,1,kit?.color??'#ed8e4c');
-    for(let x=boardX+5;x<boardX+166;x+=4)for(let y=15;y<38;y+=4)box(c,x,y,1,1,'#29384a');
-    const glyphs={K:[17,18,20,24,20,18,17],N:[17,25,25,21,19,19,17],O:[14,17,17,17,17,17,14],
-      C:[15,16,16,16,16,16,15],U:[17,17,17,17,17,17,14],T:[31,4,4,4,4,4,4],'!':[4,4,4,4,4,0,4]};
-    Array.from('KNOCKOUT!').forEach((letter,i)=>{
-      glyphs[letter].forEach((bits,row)=>{
-        for(let col=0;col<5;col++)if(bits&(16>>col))
-          box(c,mid-80+i*18+col*3+Math.floor((6-row)/3),16+row*3,3,3,row<4?'#ffe9a5':'#ffab58');
-      });
-    });
-    // Low scorer’s table, folding seats and polished hardwood in front of the stands.
-    box(c,0,81,w,12,kit?.border??'#273449');box(c,0,81,w,2,'#a0a1a1');
-    for(let x=0;x<w;x+=64){box(c,x,84,2,8,'#151d31');box(c,x+7,85,40,1,'#52616f');}
-    box(c,0,93,w,9,kit?.color??'#53797c');box(c,0,100,w,2,'#eddfba');
-    const wood=['#c48857','#cd9360','#d49b68','#dca675','#e5af7a'];
-    let y=102;
-    for(let row=0;y<h;row++){
-      const depth=4+row;box(c,0,y,w,depth,wood[Math.min(row,4)]);
-      for(let x=(row*49)%88;x<w;x+=88){box(c,x,y,1,depth,'#92654770');box(c,x+8,y+2,21,1,'#f2c18c70');}
-      y+=depth;
-    }
-    line(c,0,115,w,115,'#fae4b9',2);line(c,mid,115,mid,156,'#fae4b9',2);
-    c.beginPath();c.ellipse(mid,115,62,20,0,0,Math.PI);c.strokeStyle='#fae4b9';c.lineWidth=2;c.stroke();
-    for(const x of [50,122,452,524]){
-      box(c,x+1,89,65,5,'#182738');box(c,x,88,66,3,'#9f684e');
-      for(const leg of [x+5,x+59])box(c,leg,91,3,7,'#394456');
-    }
+    paint.putImageData(pixels,0,0);lobbyLayers.set(image,{team,canvas});return canvas;
+  }
+  function sideline(canvas,team,support=[],beat=-1){
+    const c=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
+    const background=lobbyLayer(lobbyImage,team),board=lobbyLayer(boardImage,team);
+    c.clearRect(0,0,w,h);c.imageSmoothingEnabled=false;
+    if(background)c.drawImage(background,0,0,w,h);
+    updateFanSeats(w,support,7);
+    for(let row=0;row<7;row++)drawFanRow(c,row,-1+row*12,beat);
+    if(board)c.drawImage(board,Math.round((w-board.width)/2),0);
   }
   function rosterSprite(canvas,athlete,crowned=false){
     const loading=[bodyImage,hairImage].find(image=>!image.complete);
@@ -464,5 +443,5 @@ const ArcadeArt=(()=>{
       c.restore();
     }
   }
-  return {draw,podium,rosterSprite,sideline,standingHeight,shotHeat};
+  return {hoopTop,draw,podium,rosterSprite,sideline,standingHeight,shotHeat};
 })();

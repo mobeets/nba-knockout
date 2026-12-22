@@ -1,7 +1,14 @@
 'use strict';
 const Court=(()=>{
   const W=600,H=440,hoop={x:300,y:78},stripe=224;
-  const bounds={left:26,right:574,top:28,bottom:411};
+  const bounds={left:26,right:574,top:45,bottom:397};
+  // Feet and the bottom of a dribble stay inside the painted baselines (37 and 405).
+  const playerTop=50;
+  const hoopTop=hoop.y-22-31,ballRadius=7;
+  const boardEdge=hoopTop+18;
+  const boardContactY=boardEdge+ballRadius;
+  // Opaque span of row 18 in the left 64 px frame.
+  function onBoard(x){return x>=hoop.x-32+6-ballRadius&&x<=hoop.x-32+56+ballRadius;}
   const teams=Object.freeze({
     Rockets:{border:'#842c3b',color:'#e44254',trim:'#ffffff'},Spurs:{border:'#272b32',color:'#c4cdd4',trim:'#171923'},
     Lakers:{border:'#552583',color:'#ffca48',trim:'#562583'},Celtics:{border:'#18523d',color:'#259961',trim:'#ffffff'},
@@ -25,10 +32,11 @@ const Court=(()=>{
   const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
   const radians=.49, rim=10.5, dunkRadius=31;
-  const threeLine={x:300,y:83,r:233};
-  // Above the arc's center, the three-point line runs straight to the baseline.
+  const threeLine={x:299.5,y:56.5,r:275,cornerWidth:246};
+  // The painted corners run straight until they intersect the arc.
   function beyondThree(p){
-    return Math.hypot(p.x-threeLine.x,Math.max(0,p.y-threeLine.y))>threeLine.r+1;
+    const dx=Math.abs(p.x-threeLine.x);
+    return dx>threeLine.cornerWidth+1||Math.hypot(dx,Math.max(0,p.y-threeLine.y))>threeLine.r+1;
   }
   const defaultDifficulty='Standard';
   const powerWidths=Object.freeze({Rookie:4.5,Easy:3,Standard:2,Hard:1,Expert:.5});
@@ -91,12 +99,17 @@ const Court=(()=>{
     return {x:b.sx+(b.tx-b.sx)*t,y:b.sy+(b.ty-b.sy)*t,z:startZ+(22-startZ)*t+4*b.arc*t*(1-t)};
   }
   function backboardTime(b){
-    // The board spans the lane behind the rim. Check the ball's height at the crossing.
-    if(b.sy===b.ty)return null;
-    const fraction=(hoop.y-12-b.sy)/(b.ty-b.sy);
-    if(fraction<=0||fraction>1)return null;
-    const age=fraction*b.duration,{x,z}=flightPos(b,age);
-    return Math.abs(x-hoop.x)<=30&&z>=16&&z<=42?age:null;
+    // Only long misses directed behind the rim can strike the board.
+    if(b.made||b.dunk||b.ty>=b.sy||b.ty-22>boardContactY)return null;
+    // Project the flight onto the artwork: screen y = ground y - height.
+    // Solve for the first time the leading edge reaches sprite row 18.
+    const startHeight=13,offset=b.sy-startHeight-boardContactY;
+    if(offset<0)return null;
+    const curvature=4*b.arc,slope=b.ty-b.sy-(22-startHeight)-curvature;
+    const discriminant=slope*slope-4*curvature*offset;
+    if(slope>=0||discriminant<0)return null;
+    const t=2*offset/(-slope+Math.sqrt(discriminant));
+    return t<=1&&onBoard(b.sx+(b.tx-b.sx)*t)?t*b.duration:null;
   }
   function queuePos(index){return {x:300+(index%2?19:-19),y:264+Math.floor(index/2)*33+(index%2)*9};}
   function sweepSpeed(p,meter){
@@ -105,6 +118,6 @@ const Court=(()=>{
   }
   function aimValue(ms,p){return Math.sin(ms*.00285*sweepSpeed(p,'aim'));}
   function powerValue(ms,p){const t=(ms*.00068*sweepSpeed(p,'power'))%2;return t<1?t:2-t;}
-  return {upgradeLabels,sweepSpeed,gain,canMove,defaultDifficulty,powerWidths,teams,athletes,athleteIds,W,H,hoop,stripe,bounds,clamp,dist,radians,rim,dunkRadius,threeLine,beyondThree,shotInfo,powerSlice,shotChance,trajectory,flightPos,backboardTime,queuePos,aimValue,powerValue};
+  return {upgradeLabels,sweepSpeed,gain,canMove,defaultDifficulty,powerWidths,teams,athletes,athleteIds,W,H,hoop,stripe,bounds,playerTop,hoopTop,ballRadius,boardContactY,onBoard,clamp,dist,radians,rim,dunkRadius,threeLine,beyondThree,shotInfo,powerSlice,shotChance,trajectory,flightPos,backboardTime,queuePos,aimValue,powerValue};
 })();
 if(typeof module!=='undefined')module.exports=Court;

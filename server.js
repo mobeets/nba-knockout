@@ -14,12 +14,13 @@ function sendStandings(stream){
   stream.write('event: leaderboard\ndata: '+JSON.stringify(leaderboard.standings())+'\n\n');
   streams.set(stream,leaderboard.version);
 }
-const assets=new Map(['index.html','style.css','court.js','art.js','sound.js','client.js','crowd.png','player-body.png','player-hair.png','basketball.png','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav'].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
+const assets=new Map(['index.html','style.css','court.js','art.js','sound.js','client.js','crowd.png','player-body.png','player-hair.png','basketball.png','hoop.png','court.png','lobby.png','jumbotron.png','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav'].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
 function broadcast(){
   if(!streams.size)return;
   const msg='data: '+JSON.stringify(game.state())+'\n\n';
   for(const s of streams.keys())if(!s.writableNeedDrain){sendStandings(s);s.write(msg);}
 }
+game.expireProgress();leaderboard.save();
 let last=performance.now(),accum=0;
 setInterval(()=>{
   const now=performance.now();accum+=Math.min(.2,(now-last)/1000);last=now;
@@ -28,7 +29,7 @@ setInterval(()=>{
 setInterval(broadcast,50).unref();
 setInterval(()=>{
   for(const [token,id] of tokens){const p=game.players.get(id);if(!p||Date.now()-p.seen>45000){game.remove(id);tokens.delete(token);}}
-  game.startIfReady();leaderboard.save();
+  game.expireProgress();game.startIfReady();leaderboard.save();
 },1000).unref();
 const server=http.createServer(async(req,res)=>{
   function json(code,obj){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(obj));}
