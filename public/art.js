@@ -2,6 +2,7 @@
 const ArcadeArt=(()=>{
   const C=Court,canvas=document.querySelector('#court'),ctx=canvas.getContext('2d'),floor=document.createElement('canvas');
   floor.width=C.W;floor.height=C.H;const art=floor.getContext('2d');
+  const jerseyFont='8px "Knockout Pixel", monospace';
   function box(c,x,y,w,h,col){c.fillStyle=col;c.fillRect(Math.round(x),Math.round(y),w,h);}
   function line(c,x,y,u,v,col,width=1){c.strokeStyle=col;c.lineWidth=width;c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke();}
   function oval(c,x,y,rx,ry,col){c.beginPath();c.ellipse(x,y,rx,ry,0,0,2*Math.PI);c.fillStyle=col;c.fill();}
@@ -31,7 +32,6 @@ const ArcadeArt=(()=>{
       }
       art.putImageData(pixels,0,0);
     }
-    text(art,team?team.toUpperCase()+'   •   HOME COURT':'R E C   A R C A D E',300,417,'bold 9px monospace','#efdfbf');
 
   }
   let paintedTeam;
@@ -109,7 +109,7 @@ const ArcadeArt=(()=>{
         c.drawImage(strip,pose*40,0,40,64,-20,-55,40,64);
       }
       if(p.face<0)c.scale(-1,1);
-      text(c,p.number,0,-17,'bold 8px monospace',C.teams[p.team].trim);c.restore();
+      text(c,p.number,0,-17,jerseyFont,C.teams[p.team].trim);c.restore();
     }
   }
   function heldBall(p){
@@ -117,21 +117,45 @@ const ArcadeArt=(()=>{
     const height=dribbling?5+15*bodyScale(p.athlete)*Math.abs(Math.cos(Math.PI*phase)):24*bodyScale(p.athlete);
     ball(ctx,p.x+p.face*13,p.y-height,courtBallRadius,dribbling&&phase>=.5);
   }
-  function nameplates(figures,id,active){
-    const occupied=[];
-    for(const p of figures.filter(p=>p.id===id||active.includes(p.id))){
+  // Keep text at native screen resolution while the court pans and zooms.
+  const labels=new Map();
+  function nameplates(figures,id,active,camera){
+    const visible=figures.filter(p=>camera&&(p.id===id||active.includes(p.id)));
+    for(const [key,label] of labels){
+      if(visible.some(p=>p.id===key))continue;
+      label.remove();
+      labels.delete(key);
+    }
+    for(const p of visible){
+      let label=labels.get(p.id);
+      if(!label){
+        label=document.createElement('span');
+        label.className='courtName';
+        canvas.parentElement.append(label);
+        labels.set(p.id,label);
+      }
       const self=p.id===id,name=p.name+(self?' • YOU':'');
-      ctx.font='bold 9px monospace';const w=ctx.measureText(name).width+8;
-      const x=C.clamp(p.x,w/2+1,C.W-w/2-1),base=Math.max(12,p.y-standingHeight(p.athlete)-5);
+      if(label.textContent!==name)label.textContent=name;
+      label.classList.toggle('self',self);
+      label.style.setProperty('--kit',C.teams[p.team].color);
+    }
+    const occupied=[];
+    for(const p of visible){
+      const label=labels.get(p.id),w=label.offsetWidth,h=label.offsetHeight;
+      const head=p.y-standingHeight(p.athlete);
+      const x=C.clamp(camera.x+p.x*camera.scale,w/2+1,camera.w-w/2-1);
+      const base=Math.max(1,Math.round(camera.y+(head-3)*camera.scale)-h);
       let y=base;
       for(const other of occupied){
-        if(Math.abs(x-other.x)<(w+other.w)/2+2&&Math.abs(y-other.y)<14)
-          y=other.y>=26?other.y-14:other.y+14;
+        if(Math.abs(x-other.x)<(w+other.w)/2+2&&Math.abs(y-other.y)<h+2)
+          y=other.y>=h+3?other.y-h-2:other.y+h+2;
       }
-      occupied.push({x,y,w});
-      if(y!==base)line(ctx,x,y+3,p.x,p.y-standingHeight(p.athlete),'#252436',1);
-      box(ctx,x-w/2,y-9,w,12,self?'#202337':'#252436ed');box(ctx,x-w/2,y-9,2,12,C.teams[p.team].color);
-      text(ctx,name,x,y,'bold 9px monospace',self?'#fff5cf':C.teams[p.team].color);
+      occupied.push({label,x,y,w});
+      if(y!==base)line(ctx,(x-camera.x)/camera.scale,(y+h-camera.y)/camera.scale,p.x,head,'#252436',1);
+    }
+    for(const {label,x,y,w} of occupied){
+      label.style.left=Math.round(x-w/2)+'px';
+      label.style.top=y+'px';
     }
   }
   // Sample around the peak so even narrow, long-range Expert shots retain their shape.
@@ -205,7 +229,7 @@ const ArcadeArt=(()=>{
       if(fall>0)hoop(true);
     }
   }
-  function draw(s,id,meter,now,destination,support=[],beat=-1){
+  function draw(s,id,meter,now,destination,support=[],beat=-1,clockText,clockX=4,camera){
     const dt=Math.min(.08,(now-lastTime)/1000||0);lastTime=now;const k=1-Math.exp(-32*dt);
     if(roundKey!==s.phase+s.round){poses.clear();ballPos.clear();roundKey=s.phase+s.round;}
     captureMakes(s,now);
@@ -215,13 +239,22 @@ const ArcadeArt=(()=>{
     updateFanSeats(C.W,support,2);
     ctx.imageSmoothingEnabled=false;
     for(let row=0;row<2;row++)drawFanRow(ctx,row,2+row*9,beat);
+    const status=courtStatus(s,id);
+    const flashing=status==='KNOCKOUT!'||status==='WINNER!';
+    const dim=flashing&&beat>=0&&Math.floor(now/450)%2===1;
+    drawSign(ctx,C.W,.5,status,dim);
+    const me=s.players.find(p=>p.id===id);
+    const counting=s.phase==='live'&&s.active.includes(id)&&me?.freeThrowUntil!=null;
+    const expired=me?.timedOutAt!=null&&s.elapsed-me.timedOutAt<1;
+    const seconds=counting?Math.ceil(me.freeThrowUntil-s.elapsed-1e-9):0;
+    drawPanel(ctx,clockImage,clockX,0.5,counting||expired?String(seconds):clockText,false,
+      counting||expired?'#ff4545':signColor);
     if(destination){
       const {x,y}=destination;
       oval(ctx,x,y,8,4,'#29263d');oval(ctx,x,y,6,2,'#f6df9b');oval(ctx,x,y,4,1,'#29263d');
     }
     const inPlay=['practice','live'].includes(s.phase);
     const players=s.players.filter(p=>p.stage!=='sideline'&&p.stage!=='out'&&(s.phase!=='over'||p.id===s.champ));
-    const me=s.players.find(p=>p.id===id);
     let figures=players.map(p=>{
       let a=poses.get(p.id);
       if(!a||a.turn!==p.turn||a.stage==='queue'&&p.stage!=='queue'||a.stage!=='queue'&&p.stage==='queue')a={x:p.x,y:p.y};
@@ -256,7 +289,7 @@ const ArcadeArt=(()=>{
         line(ctx,p.x+p.face*8,p.y-23*bodyScale(p.athlete),b.x,handY,C.athletes[p.athlete].skin,3);
       }
     });
-    nameplates(figures,id,s.active);
+    nameplates(figures,id,s.active,camera);
     if(!inPlay&&figures.length)ball(ctx,figures[0].x+13,figures[0].y-15,courtBallRadius);
     // Finish every ring before painting any controlled or loose ball.
     for(const b of balls){
@@ -273,7 +306,7 @@ const ArcadeArt=(()=>{
       ball(ctx,b.x,b.y-b.z,courtBallRadius,ballFlipped(b.travel));
       if(balls.length>1){
         const x=b.x+10,y=b.y-b.z-3;
-        box(ctx,x-7,y-8,14,10,'#202337');text(ctx,owner.number,x,y,'bold 8px monospace','#ffffff');
+        box(ctx,x-7,y-8,14,10,'#202337');text(ctx,owner.number,x,y,jerseyFont,'#ffffff');
       }
 
     }
@@ -407,8 +440,7 @@ const ArcadeArt=(()=>{
     paint.drawImage(image,0,0);
     const pixels=paint.getImageData(0,0,canvas.width,canvas.height),d=pixels.data;
     const primary=parseInt(kit.color.slice(1),16),secondary=parseInt(kit.trim.slice(1),16);
-    const palette=image===lobbyImage?new Map([[0x2e37b2,primary],[0xaf2b3b,secondary]]):
-      new Map([[0x6acdc4,primary],[0xed8e4c,primary]]);
+    const palette=new Map([[0x2e37b2,primary],[0xaf2b3b,secondary]]);
     for(let i=0;i<d.length;i+=4){
       const color=palette.get((d[i]<<16)|(d[i+1]<<8)|d[i+2]);
       if(color===undefined)continue;
@@ -416,14 +448,41 @@ const ArcadeArt=(()=>{
     }
     paint.putImageData(pixels,0,0);lobbyLayers.set(image,{team,canvas});return canvas;
   }
+  const signColor=getComputedStyle(document.documentElement).getPropertyValue('--button-fill').trim();
+  const clockImage=document.querySelector('#clockImage');
+  function courtStatus(s,id){
+    if(s.phase==='over'&&s.champ)return 'WINNER!';
+    if(s.news.some(event=>event.kind==='knockout'&&s.elapsed-event.at<2))return 'KNOCKOUT!';
+    if(id&&s.sounds.some(event=>event.kind==='swish'&&event.owner===id&&s.elapsed-event.at<.65))return 'BUCKET!';
+    if(s.active.includes(id)){
+      const p=s.players.find(q=>q.id===id);
+      if(p?.stage==='power'&&p.dunk)return 'DUNK';
+      if(p?.stage==='aim'||p?.stage==='power')return 'SHOOT';
+      if(p?.stage==='rebound')return 'REBOUND';
+    }
+    return s.phase==='live'&&!s.active.includes(id)?'WAITING':'';
+  }
+  function drawPanel(c,image,x,scale,label,dim,color=signColor){
+    if(!image.naturalWidth)return;
+    c.save();
+    c.translate(Math.round(x),0);
+    c.scale(scale,scale);
+    c.drawImage(image,0,0);
+    if(dim)c.globalAlpha=.35;
+    text(c,label,image.naturalWidth/2,38,'30px "Knockout Pixel", monospace',color);
+    c.restore();
+  }
+  function drawSign(c,width,scale,label='KNOCKOUT!',dim=false){
+    drawPanel(c,boardImage,(width-boardImage.naturalWidth*scale)/2,scale,label,dim);
+  }
   function sideline(canvas,team,support=[],beat=-1){
     const c=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
-    const background=lobbyLayer(lobbyImage,team),board=lobbyLayer(boardImage,team);
+    const background=lobbyLayer(lobbyImage,team);
     c.clearRect(0,0,w,h);c.imageSmoothingEnabled=false;
     if(background)c.drawImage(background,0,0,w,h);
     updateFanSeats(w,support,7);
     for(let row=0;row<7;row++)drawFanRow(c,row,-1+row*12,beat);
-    if(board)c.drawImage(board,Math.round((w-board.width)/2),0);
+    drawSign(c,w,1);
   }
   function rosterSprite(canvas,athlete,crowned=false){
     const loading=[bodyImage,hairImage].find(image=>!image.complete);

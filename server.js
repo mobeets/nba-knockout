@@ -14,7 +14,7 @@ function sendStandings(stream){
   stream.write('event: leaderboard\ndata: '+JSON.stringify(leaderboard.standings())+'\n\n');
   streams.set(stream,leaderboard.version);
 }
-const assets=new Map(['index.html','style.css','court.js','art.js','sound.js','client.js','crowd.png','player-body.png','player-hair.png','basketball.png','hoop.png','court.png','lobby.png','jumbotron.png','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav'].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
+const assets=new Map(['index.html','style.css','knockout-pixel.woff','court.js','art.js','sound.js','client.js','crowd.png','player-body.png','player-hair.png','basketball.png','hoop.png','court.png','lobby.png','jumbotron.png','clock.png','audio/bounce.wav','audio/bounce-medium.wav','audio/bounce-soft.wav','audio/swish.wav','audio/whistle.wav','audio/crowd.wav',...Array.from({length:6},(_,i)=>'audio/squeak-'+(i+1)+'.wav')].map(f=>[f,fs.readFileSync(path.join(__dirname,'public',f))]));
 function broadcast(){
   if(!streams.size)return;
   const msg='data: '+JSON.stringify(game.state())+'\n\n';
@@ -42,7 +42,7 @@ const server=http.createServer(async(req,res)=>{
       }
       const file=route==='/'?'index.html':route.slice(1);
       if(!assets.has(file))return json(404,{error:'Page missing.'});
-      res.writeHead(200,{'Content-Type':file.endsWith('.png')?'image/png':file.endsWith('.wav')?'audio/wav':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(assets.get(file));
+      res.writeHead(200,{'Content-Type':file.endsWith('.woff')?'font/woff':file.endsWith('.png')?'image/png':file.endsWith('.wav')?'audio/wav':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(assets.get(file));
     }
     if(req.method!=='POST'||!['/join','/act'].includes(route))return json(404,{error:'Unknown route.'});
     if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return json(403,{error:'Wrong court.'});
@@ -51,7 +51,7 @@ const server=http.createServer(async(req,res)=>{
     const b=JSON.parse(raw);
     if(route==='/join'){
       const saved=b.progress??imported.get(String(b.name||'').trim().toLowerCase());
-      const p=game.join(b.name,b.difficulty,b.athlete,saved,b.showBars),token=randomUUID();tokens.set(token,p.id);json(200,{token,id:p.id,profile:profile(p)});broadcast();return;
+      const p=game.join(b.name,b.difficulty,b.athlete,saved,b.showBars,b.preferredAthlete),token=randomUUID();tokens.set(token,p.id);json(200,{token,id:p.id,profile:profile(p)});broadcast();return;
     }
     const token=req.headers.authorization?.replace(/^Bearer /,'');
     const p=game.players.get(tokens.get(token));if(!p)return json(401,{error:'Your seat expired. Join again.'});

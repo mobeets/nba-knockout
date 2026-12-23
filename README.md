@@ -75,7 +75,7 @@ Edit `public/jumbotron.png` at **176 × 48 px** for the whole hanging sign, incl
 
 ## Editing the in-game court
 
-Edit `public/court.png` at its native **600 × 440 pixels**. It contains the floor, painted lines, logo, borders and background behind the crowd. The game adds the fans, home-court text, hoop, players and balls.
+Edit `public/court.png` at its native **600 × 440 pixels**. It contains the floor, painted lines, logo, borders and background behind the crowd. The game adds the fans, hoop, players and balls.
 
 Coordinates start at the upper left. The painted rectangle runs from (24, 37) to (576, 405). The free-throw line is at y = 224. The three-point line has its center near (300, 57), radius 275, with straight sides near x = 54 and 546. The rim appears at (300, 56), above its ground position (300, 78). Keep markings at these locations to match the game rules.
 

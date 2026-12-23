@@ -3,6 +3,7 @@ const C=require('./public/court'),Leaderboard=require('./leaderboard');
 const {progress}=require('./progress');
 const {randomUUID,randomInt}=require('node:crypto');
 function requireGame(test,message){if(!test)throw Error(message);}
+const freeThrowSeconds=10;
 class Game{
   constructor(leaderboard=new Leaderboard()){this.leaderboard=leaderboard;this.players=new Map();this.round=0;this.courtTeam=null;this.turnSeq=0;this.newsSeq=0;this.soundSeq=0;this.sounds=[];this.phase='lobby';this.active=[];this.waiting=[];this.news=[];this.balls=new Map();this.champ=null;this.elapsed=0;this.order=0;}
   online(p){return Date.now()-p.seen<14000;}
@@ -12,12 +13,15 @@ class Game{
     requireGame(typeof athlete==='string'&&Object.hasOwn(C.athletes,athlete),'Choose a listed NBA player.');
     requireGame(![...this.players.values()].some(q=>q!==owner&&q.athlete===athlete),'That player has been picked. Choose another.');
   }
-  join(name,difficulty=C.defaultDifficulty,athlete,saved,showBars=true){
+  join(name,difficulty=C.defaultDifficulty,athlete,saved,showBars=true,preferredAthlete){
     name=String(name||'').trim().slice(0,16);
     requireGame(name,'Enter your name.');
     requireGame(![...this.players.values()].some(p=>p.name.toLowerCase()===name.toLowerCase()),'That name is taken.');
     requireGame(this.players.size<C.athleteIds.length,'All six players have been picked.');
-    if(athlete===undefined)athlete=C.athleteIds.find(id=>![...this.players.values()].some(p=>p.athlete===id));
+    if(athlete===undefined){
+      const available=C.athleteIds.filter(id=>![...this.players.values()].some(p=>p.athlete===id));
+      athlete=available.includes(preferredAthlete)?preferredAthlete:available[0];
+    }
     this.checkPreferences(difficulty,athlete);
     const {team,number}=C.athletes[athlete];
     this.expireProgress();
@@ -47,7 +51,7 @@ class Game{
     this.leaderboard.forget(p.name);
     this.players.delete(p.id);
   }
-  announce(kind,text){this.news.push({id:++this.newsSeq,kind,text});this.news=this.news.slice(-6);}
+  announce(kind,text){this.news.push({id:++this.newsSeq,kind,text,at:this.elapsed});this.news=this.news.slice(-6);}
   sound(kind,level=1,owner){
     this.sounds.push({id:++this.soundSeq,at:this.elapsed,kind,level,owner});
     this.sounds=this.sounds.slice(-16);
@@ -74,17 +78,18 @@ class Game{
     const spots=[[-40,0],[40,0],[-112,-28],[112,-28],[-80,72],[80,72]];
     const occupied=this.active.map(id=>this.players.get(id).practiceSpot);
     const slot=spots.findIndex((_,i)=>!occupied.includes(i)),[dx,dy]=spots[slot];
-    Object.assign(p,{practiceSpot:slot,x:C.hoop.x+dx,y:C.stripe+dy,face:dx<0?1:-1});
+    Object.assign(p,{practiceSpot:slot,running:false,x:C.hoop.x+dx,y:C.stripe+dy,face:dx<0?1:-1});
     this.leaderboard.played(p.name);this.practiceBall(p);this.active.push(p.id);
   }
   startRound(lineup,practice){
     for(const q of this.players.values())if(!this.online(q))this.dropSeat(q);
     this.phase=practice?'practice':'live';this.round++;this.sounds=[];this.elapsed=0;this.champ=null;this.balls.clear();this.news=[];this.active=[];
+    if(!practice)this.sound('whistle');
     this.waiting=practice?[]:lineup.map(q=>q.id);
     for(const q of lineup){
       if(!practice)this.leaderboard.played(q.name);
       Object.assign(q,{ready:false,buckets:0,outs:0,threes:0,place:null,earned:0,stage:'queue',
-        turn:0,aim:null,shotDifficulty:null,dunk:false,first:true,released:false,dx:0,dy:0,moveUntil:0,dribble:0});
+        turn:0,freeThrowUntil:null,timedOutAt:null,aim:null,shotDifficulty:null,dunk:false,first:true,released:false,dx:0,dy:0,moveUntil:0,dribble:0});
     }
     if(practice)lineup.forEach(q=>this.addPracticePlayer(q));else this.promote();
     this.announce('start',practice?'Practice':lineup[0].name+' opens from the stripe.');
@@ -106,7 +111,7 @@ class Game{
       const p=this.players.get(this.waiting.shift());
       const other=this.players.get(this.active[0]);
       const side=other?-other.lane:(this.turnSeq%2?1:-1);
-      Object.assign(p,{stage:'aim',first:true,dunk:false,released:false,aim:null,shotDifficulty:null,turn:++this.turnSeq,lane:side,x:C.hoop.x+side*15,y:C.stripe,dx:0,dy:0,face:side===1?-1:1});
+      Object.assign(p,{stage:'aim',running:false,first:true,freeThrowUntil:this.elapsed+freeThrowSeconds,dunk:false,released:false,aim:null,shotDifficulty:null,turn:++this.turnSeq,lane:side,x:C.hoop.x+side*15,y:C.stripe,dx:0,dy:0,face:side===1?-1:1});
       this.active.push(p.id);
     }
     this.placeQueue();
@@ -202,7 +207,7 @@ class Game{
     requireGame(b.action==='shoot'&&p.stage==='power','Lock your aim first.');
     this.leaderboard.played(p.name);
     const flight=C.trajectory(p,p.aim,C.clamp(b.value,0,1));
-    const bball={owner:p.id,kind:'flight',three:!p.dunk&&C.beyondThree(p),sx:p.x,sy:p.y,tx:C.clamp(flight.x,C.bounds.left,C.bounds.right),ty:C.clamp(flight.y,C.bounds.top,C.bounds.bottom),
+    const bball={owner:p.id,kind:'flight',bounced:false,three:!p.dunk&&C.beyondThree(p),sx:p.x,sy:p.y,tx:C.clamp(flight.x,C.bounds.left,C.bounds.right),ty:C.clamp(flight.y,C.bounds.top,C.bounds.bottom),
       missX:flight.x-C.hoop.x,missY:flight.y-C.hoop.y,age:0,duration:flight.duration,arc:flight.arc,made:flight.made,
       x:p.x,y:p.y,z:13,vx:0,vy:0,vz:0,looseTime:0};
     if(p.dunk){
@@ -214,7 +219,17 @@ class Game{
       bball.tx=C.hoop.x+bball.missX*scale;bball.ty=C.hoop.y+bball.missY*scale;
     }
     bball.boardTime=bball.made||bball.dunk?null:C.backboardTime(bball);
-    this.balls.set(p.id,bball);p.stage='flight';p.first=false;p.released=true;this.promote();
+    this.balls.set(p.id,bball);p.stage='flight';p.freeThrowUntil=null;p.first=false;p.released=true;this.promote();
+  }
+  knockOut(victim){
+    this.balls.delete(victim.id);
+    victim.stage='out';
+    victim.freeThrowUntil=null;
+    victim.place=this.active.length+this.waiting.length;
+    this.leaderboard.played(victim.name);
+    victim.earned=Math.min(3,victim.place-1);
+    victim.points+=victim.earned;
+    victim.revision++;
   }
   score(id,dunk=false){
     const idx=this.active.indexOf(id);if(idx<0)return;
@@ -230,11 +245,10 @@ class Game{
       this.practiceBall(p);this.announce('make',p.name+(dunk?' dunks!':' scores!')+bonus);return;
     }
     if(idx===1){
-      const victim=this.players.get(this.active[0]);this.balls.delete(victim.id);victim.stage='out';p.outs++;
-      victim.place=this.active.length+this.waiting.length;
-      this.leaderboard.played(victim.name);
-      victim.earned=Math.min(3,victim.place-1);victim.points+=victim.earned;victim.revision++;
-      this.active=[];this.announce('out',p.name+' knocked out '+victim.name+'!'+bonus);
+      const victim=this.players.get(this.active[0]);
+      this.knockOut(victim);
+      p.outs++;
+      this.active=[];this.announce('knockout',p.name+' knocked out '+victim.name+'!'+bonus);
     }else{this.active.shift();this.announce('make',p.name+(dunk?' dunks!':' scores!')+bonus);}
     p.stage='queue';this.waiting.push(id);this.promote();
   }
@@ -243,6 +257,7 @@ class Game{
     const rimContact=b.dunk||error<=C.rim+5.5;
     b.kind='loose';b.looseTime=0;
     if(rimContact){
+      b.bounced=true;
       const pace=70+Math.min(error,120)*.72;
       this.sound('clang',C.clamp(pace/125,.4,1));
       b.vx=b.missX/error*pace;b.vy=b.missY/error*pace;b.vz=68;
@@ -256,6 +271,7 @@ class Game{
   }
   hitBoard(b){
     Object.assign(b,C.flightPos(b,b.boardTime));
+    b.bounced=true;
     b.kind='loose';b.looseTime=0;
     b.vx=(b.tx-b.sx)/b.duration*.45;b.vy=-(b.ty-b.sy)/b.duration*.52;
     b.vz=Math.min(0,(9+4*b.arc*(1-2*b.boardTime/b.duration))/b.duration*.48);
@@ -270,20 +286,37 @@ class Game{
   step(dt,now=Date.now()){
     if(this.phase!=='live'&&this.phase!=='practice')return;
     this.elapsed+=dt;
+    // Only the last active shooter can still be waiting to release at the stripe.
+    const shooter=this.players.get(this.active.at(-1));
+    if(this.phase==='live'&&shooter?.freeThrowUntil!=null&&this.elapsed+1e-9>=shooter.freeThrowUntil){
+      shooter.timedOutAt=this.elapsed;
+      this.knockOut(shooter);
+      this.active.pop();
+      this.announce('knockout',shooter.name+' ran out of time!');
+      this.promote();
+      if(this.phase!=='live')return;
+    }
     for(const id of this.active){
       const p=this.players.get(id);
-      if(!C.canMove(p)||now>p.moveUntil){p.dribble=0;continue;}
       const oldX=p.x,oldY=p.y;
-      const speed=(p.stage==='aim'?90:144)*C.gain(p,'speed');
-      p.x=C.clamp(p.x+p.dx*speed*dt,C.bounds.left,C.bounds.right);
-      p.y=C.clamp(p.y+p.dy*speed*dt,C.playerTop,C.bounds.bottom);
-      if(p.stage==='aim'&&(p.x!==oldX||p.y!==oldY)){
+      const movingAllowed=C.canMove(p)&&now<=p.moveUntil;
+      if(movingAllowed){
+        const speed=(p.stage==='aim'?90:144)*C.gain(p,'speed');
+        p.x=C.clamp(p.x+p.dx*speed*dt,C.bounds.left,C.bounds.right);
+        p.y=C.clamp(p.y+p.dy*speed*dt,C.playerTop,C.bounds.bottom);
+        if(Math.abs(p.dx)>.1)p.face=Math.sign(p.dx);
+      }
+      const moved=p.x!==oldX||p.y!==oldY;
+      if(moved!==p.running){
+        this.sound('squeak',1,p.id);
+        p.running=moved;
+      }
+      if(p.stage==='aim'&&moved){
         const before=p.dribble||0,after=before+Math.hypot(p.x-oldX,p.y-oldY)/44;
         if(Math.floor(before+.5)<Math.floor(after+.5))this.sound('bounce',.48);
         p.dribble=after%1;
       }else p.dribble=0;
-      if(Math.abs(p.dx)>.1)p.face=Math.sign(p.dx);
-      this.prepareDunk(p);
+      if(movingAllowed)this.prepareDunk(p);
     }
     const arrivals=[];
     for(const b of this.balls.values()){
@@ -302,21 +335,23 @@ class Game{
       const oldScreenY=b.y-b.z;
       b.x+=b.vx*dt;b.y+=b.vy*dt;b.z+=b.vz*dt;b.vz-=300*dt;
       const newScreenY=b.y-b.z;
-      if(b.vy<0&&oldScreenY>=C.boardContactY&&newScreenY<C.boardContactY){
+      if(!b.bounced&&b.vy<0&&oldScreenY>=C.boardContactY&&newScreenY<C.boardContactY){
         const remaining=dt*(C.boardContactY-newScreenY)/(oldScreenY-newScreenY);
         const contactX=b.x-b.vx*remaining,contactZ=b.z-(b.vz+300*dt)*remaining;
         if(contactZ>=C.ballRadius&&C.onBoard(contactX)){
+          b.bounced=true;
           b.x=contactX;b.y=C.boardContactY+contactZ;b.z=contactZ;
           b.vy*=-.52;b.vx*=.45;b.vz=Math.min(b.vz*.48,0);
           this.sound('clang',C.clamp(b.vy/125,.4,1));
         }
       }
       if(b.z<0){
+        b.bounced=true;
         if(b.vz<-20)this.sound('bounce',C.clamp(-b.vz/145,.12,1));
         b.z=0;b.vz=Math.abs(b.vz)*.46;if(b.vz<11)b.vz=0;}
       const drag=Math.exp(-(b.z<.5?2.5:.55)*dt);b.vx*=drag;b.vy*=drag;
       for(const [axis,vel,lo,hi] of [['x','vx',C.bounds.left,C.bounds.right],['y','vy',C.bounds.top,C.bounds.bottom]]){
-        if(b[axis]<lo||b[axis]>hi){b[axis]=C.clamp(b[axis],lo,hi);b[vel]*=-.68;}
+        if(b[axis]<lo||b[axis]>hi){b.bounced=true;b[axis]=C.clamp(b[axis],lo,hi);b[vel]*=-.68;}
       }
       const p=this.players.get(b.owner);
       if(b.z<=15&&b.looseTime>.18&&C.dist(p,b)<=19){
@@ -332,7 +367,7 @@ class Game{
   }
   state(){
     return {phase:this.phase,round:this.round,elapsed:this.elapsed,lead:this.lead(),champ:this.champ,courtTeam:this.courtTeam??this.players.values().next().value?.team??null,active:this.active,waiting:this.waiting,news:this.news,soundSeq:this.soundSeq,sounds:this.sounds.filter(e=>this.elapsed-e.at<.65),
-      players:[...this.players.values()].map(p=>({id:p.id,name:p.name,slot:p.slot,epoch:p.epoch,athlete:p.athlete,team:p.team,number:p.number,ready:p.ready,place:p.place,earned:p.earned,revision:p.revision,points:p.points,upgrades:p.upgrades,difficulty:p.difficulty,showBars:p.showBars,shotDifficulty:p.shotDifficulty,x:p.x,y:p.y,face:p.face,dribble:p.dribble||0,stage:p.stage,dunk:!!p.dunk,first:p.first,turn:p.turn,aim:p.aim,buckets:p.buckets,threes:p.threes,outs:p.outs,online:this.online(p)})),
+      players:[...this.players.values()].map(p=>({id:p.id,name:p.name,slot:p.slot,epoch:p.epoch,athlete:p.athlete,team:p.team,number:p.number,ready:p.ready,place:p.place,earned:p.earned,revision:p.revision,points:p.points,upgrades:p.upgrades,difficulty:p.difficulty,showBars:p.showBars,shotDifficulty:p.shotDifficulty,x:p.x,y:p.y,face:p.face,dribble:p.dribble||0,stage:p.stage,dunk:!!p.dunk,first:p.first,freeThrowUntil:p.freeThrowUntil,timedOutAt:p.timedOutAt,turn:p.turn,aim:p.aim,buckets:p.buckets,threes:p.threes,outs:p.outs,online:this.online(p)})),
       balls:[...this.balls.values()].map(b=>({owner:b.owner,kind:b.kind,dunkProgress:b.dunk&&b.kind==='flight'?b.age/b.duration:null,x:b.x,y:b.y,z:b.z}))};
   }
 }

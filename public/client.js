@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s),C=Court;
 let session;try{session=JSON.parse(sessionStorage.getItem('ko-seat')||'null');}catch{session=null;}
 let state={phase:'lobby',round:0,elapsed:0,active:[],waiting:[],players:[],balls:[],news:[]};
 let spectatingRound=null;
-let connected=false,shotBusy=false,busy=false,stageStamp='',stageAt=0,lastMeter=0,lastEntry='',lastRoster='',lastNews=null;
+let connected=false,shotBusy=false,busy=false,stageStamp='',stageAt=0,lastMeter=0,lastEntry='',lastRoster='';
 function readLocal(key){try{return localStorage.getItem(key);}catch{return null;}}
 const profileKey=name=>'ko-profile-v1:'+name.trim().toLowerCase();
 let progressEpochs=null;
@@ -34,19 +34,23 @@ function saveProfile(p){
    retrySaveAt=Date.now()+5000;
  }
 }
-let toastTimer,flashTimer,audioContext,audioOutput,lastSound=null,muted=readLocal('ko-muted')==='1';
+let toastTimer,audioContext,audioOutput,lastSound=null,muted=readLocal('ko-muted')==='1';
 const keys=new Set();let inputBusy=false,previousInput='',lastSent=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const me=()=>state.players.find(p=>p.id===session?.id);
 const player=id=>state.players.find(p=>p.id===id);
 const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(Math.floor(n%60)).padStart(2,'0');
 function toast(msg){$('#toast').textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').textContent='',3000);}
-function flash(msg){$('#flash').textContent=msg;clearTimeout(flashTimer);flashTimer=setTimeout(()=>$('#flash').textContent='',1350);}
+function syncCrowd(){
+  const onCourt=document.body.classList.contains('playing')&&['live','practice'].includes(state.phase);
+  setCrowdLoop(audioContext,audioOutput,onCourt&&connected&&!muted&&!document.hidden&&audioContext?.state==='running');
+}
 function wakeSound(){
   if(muted)return;
   try{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;
-    if(!audioContext){audioContext=new Audio();audioOutput=audioContext.createGain();audioOutput.connect(audioContext.destination);preloadCourtSounds(audioContext);}
+    if(!audioContext){audioContext=new Audio();audioOutput=audioContext.createGain();audioOutput.connect(audioContext.destination);audioContext.onstatechange=syncCrowd;preloadCourtSounds(audioContext);}
     audioOutput.gain.value=1;
+    syncCrowd();
     if(audioContext.state!=='running')audioContext.resume().catch(()=>{});
   }catch{}
 }
@@ -75,7 +79,7 @@ async function post(route,body){
 }
 async function act(action,extra={}){
   if(busy)return;busy=true;render();
-  try{await post('/act',{action,...extra});if(menu.open&&['practice','lobby','leave','leaveCourt'].includes(action))menu.close();if(action==='leave'){remember(null);loadPreferences(draftName);render();}}
+  try{await post('/act',{action,...extra});if(menu.open&&['practice','lobby','leave','leaveCourt'].includes(action))menu.close();if(action==='leave'){remember(null);render();}}
   catch(e){toast(e.message);}finally{busy=false;render();}
 }
 const mayWalk=p=>p&&state.active.includes(p.id)&&C.canMove(p);
@@ -102,7 +106,7 @@ async function sendInput(){
  try{await post('/act',{action:'move',round:state.round,turn:p.turn,x,y});}catch{previousInput='';}finally{inputBusy=false;}
 }
 function stop(){clearInput();sendInput();}
-window.addEventListener('blur',stop);document.addEventListener('visibilitychange',()=>{lastSound=null;if(document.hidden)stop();else heartbeat();});
+window.addEventListener('blur',stop);document.addEventListener('visibilitychange',()=>{lastSound=null;syncCrowd();if(document.hidden)stop();else heartbeat();});
 const menu=$('#gameMenu'),settingsDialog=$('#settingsDialog');
 const victory=$('#victory'),podium=$('#podium'),upgradePrompt=$('#upgradePrompt'),training=$('#training');
 function openUpgrades(){
@@ -198,10 +202,10 @@ $('#shoot').addEventListener('pointerdown',e=>{if(e.button===0)shoot();});
 $('#shoot').addEventListener('click',e=>{if(e.detail===0)shoot();});
 const court=$('#court');
 function courtPoint(e){
- const rect=court.getBoundingClientRect(),scale=Math.min(rect.width/C.W,rect.height/C.H);
+ const rect=court.getBoundingClientRect(),scale=Math.min(rect.width/C.W,rect.height/court.height);
  if(!scale)return null;
  const x=(e.clientX-rect.left-(rect.width-C.W*scale)/2)/scale;
- const y=(e.clientY-rect.top-(rect.height-C.H*scale)/2)/scale;
+ const y=(e.clientY-rect.top-(rect.height-court.height*scale)/2)/scale;
  if(x<0||x>C.W||y<0||y>C.H)return null;
  return {x:C.clamp(x,C.bounds.left,C.bounds.right),y:C.clamp(y,C.playerTop,C.bounds.bottom)};
 }
@@ -220,9 +224,13 @@ window.addEventListener('pointerup',e=>{
    destination=point;sendInput();
  }
 });
-document.addEventListener('pointerdown',wakeSound,{once:true});document.addEventListener('keydown',wakeSound,{once:true});
+function resumeCourtAudio(){
+  if(audioContext?.state!=='running')wakeSound();
+}
+document.addEventListener('pointerdown',resumeCourtAudio);
+document.addEventListener('keydown',resumeCourtAudio);
 $('#menuSound').textContent=$('#sound').textContent=muted?'Sound off':'Sound on';
-$('#sound').onclick=()=>{muted=!muted;if(audioOutput)audioOutput.gain.value=muted?0:1;try{localStorage.setItem('ko-muted',muted?'1':'0');}catch{}$('#menuSound').textContent=$('#sound').textContent=muted?'Sound off':'Sound on';if(!muted){wakeSound();tone(330,495,.10);}};
+$('#sound').onclick=()=>{muted=!muted;if(audioOutput)audioOutput.gain.value=muted?0:1;try{localStorage.setItem('ko-muted',muted?'1':'0');}catch{}$('#menuSound').textContent=$('#sound').textContent=muted?'Sound off':'Sound on';if(!muted){wakeSound();tone(330,495,.10);}else syncCrowd();};
 $('#openMenu').onclick=()=>{stop();$('#menuPlayers').open=false;renderGameMenu(me());menu.showModal();};
 $('#menuUpgrades').onclick=openUpgrades;
 $('#menuSettings').onclick=()=>settingsDialog.showModal();
@@ -237,25 +245,16 @@ $('#entry').addEventListener('submit',async e=>{
  e.preventDefault();if(busy)return;busy=true;wakeSound();
  try{
    const name=$('#name').value,saved=readProfile(name);
-   const showBars=chosenBars??saved?.showBars??true;
-   const result=await post('/join',{name,difficulty:draftDifficulty,athlete:draftAthlete,showBars,
+   const difficulty=Object.hasOwn(C.powerWidths,saved?.difficulty)?saved.difficulty:C.defaultDifficulty;
+   const result=await post('/join',{name,difficulty,preferredAthlete:saved?.athlete,showBars:saved?.showBars??true,
      progress:saved?{epoch:saved.epoch,points:saved.points,upgrades:saved.upgrades}:undefined});
-   chosenBars=undefined;draftName=result.profile?.name??name;remember({id:result.id,token:result.token});saveProfile(result.profile);render();
+   draftName=result.profile?.name??name;remember({id:result.id,token:result.token});saveProfile(result.profile);render();
  }catch(err){toast(err.message);}finally{busy=false;}
 });
-let draftName=readLocal('ko-last-name')||'',draftDifficulty=C.defaultDifficulty,draftAthlete=null,draftShowBars=true,chosenBars,draftUpgrades,shownProfile;
-function loadPreferences(name){
- const saved=readProfile(name);
- draftUpgrades=saved?.upgrades??{};
- draftShowBars=chosenBars??saved?.showBars??true;
- if(!saved)return;
- draftDifficulty=Object.hasOwn(C.powerWidths,saved.difficulty)?saved.difficulty:C.defaultDifficulty;
- draftAthlete=C.athleteIds.includes(saved.athlete)?saved.athlete:null;
-}
-loadPreferences(draftName);
+let draftName=readLocal('ko-last-name')||'',shownProfile;
 $('#entry').addEventListener('input',e=>{
  if(e.target.id!=='name')return;
- draftName=e.target.value;loadPreferences(draftName);showPreferences(null);
+ draftName=e.target.value;
 });
 const difficultyMenu=$('#difficulty'),athleteMenu=$('#athletes');
 for(const level of Object.keys(C.powerWidths))difficultyMenu.add(new Option(level,level));
@@ -358,6 +357,7 @@ function showTraining(p){
  }
  const changes=upgradeDraft.changes,spent=draftCost(changes),remaining=p.points-spent,canBuy=canAdjust(p);
  const locked=!connected||busy||confirming||!canBuy;
+ $('#lossMessage').textContent=p.timedOutAt!=null?'Time’s up! Knocked out!':'Knocked out!';
  $('#lossMessage').hidden=!(state.phase==='live'&&p.stage==='out');
  $('#deferUpgrade').textContent=spent?'Cancel':canBuy&&p.points?'Save for later':'Done';
  $('#deferUpgrade').disabled=confirming;
@@ -390,24 +390,20 @@ settingsDialog.addEventListener('close',()=>{
 });
 const canPick=p=>!p||state.phase!=='live'||p.stage==='sideline';
 function showPreferences(p){
- const available=canPick(p);
- const target=p?$('#seatSettings'):$('#joinSettings');
- const panel=$('#preferences');
- if((!available||!p)&&settingsDialog.open)settingsDialog.close();
- if(panel.parentElement!==target)target.append(panel);
- $('#joinSettings').hidden=!!p||!available;
- if(!available)return;
- const taken=new Set(state.players.filter(q=>q.id!==p?.id).map(q=>q.athlete));
- if(!p&&(!draftAthlete||taken.has(draftAthlete)))draftAthlete=C.athleteIds.find(id=>!taken.has(id))??null;
- const selected=p?.athlete??draftAthlete;
- $('#showBars').checked=p?.showBars??draftShowBars;
- difficultyMenu.value=p?.difficulty??draftDifficulty;
+ if(!p||!canPick(p)){
+   if(settingsDialog.open)settingsDialog.close();
+   return;
+ }
+ const taken=new Set(state.players.filter(q=>q.id!==p.id).map(q=>q.athlete));
+ const selected=p.athlete;
+ $('#showBars').checked=p.showBars;
+ difficultyMenu.value=p.difficulty;
  for(const button of athleteMenu.children){
    const id=button.dataset.athlete,used=taken.has(id);
    if(used!==button.disabled){button.disabled=used;button.querySelector('.pickStatus').textContent=used?'Taken':'';}
    button.setAttribute('aria-pressed',String(id===selected));
  }
- const upgrades=p?.upgrades??draftUpgrades??{},profileStamp=JSON.stringify([selected,upgrades]);
+ const upgrades=p.upgrades,profileStamp=JSON.stringify([selected,upgrades]);
  if(shownProfile!==profileStamp){
    shownProfile=profileStamp;const athlete=C.athletes[selected],profile={athlete:selected,upgrades};
    $('#baseProfile').innerHTML=athlete?'<b>'+athlete.name+'</b><div class="statLegend"><i></i> Base <i class="yellow"></i> Your upgrades</div><dl>'+
@@ -417,18 +413,15 @@ function showPreferences(p){
 }
 $('#showBars').onchange=e=>{
  if(me())act('preferences',{showBars:e.target.checked});
- else chosenBars=draftShowBars=e.target.checked;
 };
 $('#practiceReady').onclick=()=>{const p=me();if(p)act('ready',{ready:!p.ready,round:state.round});};
 difficultyMenu.addEventListener('change',()=>{
  if(me())act('preferences',{difficulty:difficultyMenu.value});
- else draftDifficulty=difficultyMenu.value;
 });
 athleteMenu.addEventListener('click',e=>{
  const button=e.target.closest('button');if(!button||button.disabled)return;
  const athlete=button.dataset.athlete;
  if(me())act('preferences',{athlete});
- else{draftAthlete=athlete;showPreferences(null);}
 });
 $('#sidebar').addEventListener('click',e=>{
  const action=e.target.closest('[data-act]')?.dataset.act;
@@ -450,8 +443,8 @@ function stageName(p){
  return 'IN LINE';
 }
 function entryHTML(p){
- if(!p&&!draftAthlete)return '<h2>Lineup full</h2><p>All six players are taken.</p>';
- if(!p)return '<h2>Join the court</h2><form><label class="label" for="name">Your leaderboard name</label><input id="name" maxlength="16" autocomplete="off" placeholder="Enter your name" required><button class="action"'+(draftAthlete?'':' disabled')+'>Join lineup →</button></form>';
+ if(!p&&state.players.length>=C.athleteIds.length)return '<h2>Lineup full</h2><p>All six players are taken.</p>';
+ if(!p)return '<h2>Join the court</h2><form><input id="name" aria-label="Your leaderboard name" maxlength="16" autocomplete="off" placeholder="Enter your name" required><button class="action">Join lineup</button></form>';
  if(state.phase==='live')return '<p>You’re in the lineup for the next game. Ready opens when this round ends.</p>'+btn('leave','Leave lineup',false);
  const online=state.players.filter(q=>q.online),ready=online.filter(q=>q.ready).length;
  const cap=p.id===state.lead,winner=state.phase==='over'?player(state.champ):null;
@@ -495,6 +488,7 @@ function renderGameMenu(p){
 }
 let lastMenuRoster='';
 let sidelineSupport=[],sidelineKey='';
+document.fonts.ready.then(()=>{sidelineKey='';});
 function drawSideline(time){
  const team=state.courtTeam??null,beat=reducedMotion.matches?-1:Math.floor(time/350);
  const key=[team,sidelineSupport.join(','),beat,$('#crowdSheet').naturalWidth,$('#lobbyImage').naturalWidth,$('#boardImage').naturalWidth].join('/');
@@ -557,13 +551,12 @@ function render(){
  practiceReady.hidden=!(active&&s.phase==='practice'&&s.players.filter(q=>q.online).length>=2);
  practiceReady.disabled=busy||!connected;
  practiceReady.textContent=p?.ready?'Cancel ready':'Ready';
- $('#courtStatus').textContent=({lobby:'OPEN COURT',live:'LIVE GAME',practice:'PRACTICE',over:'FINAL'})[s.phase];
- $('#hudClock').textContent=clock(s.elapsed);$('#count').textContent=playing?(s.active.length+s.waiting.length)+' IN LINEUP':s.players.length+' PLAYERS';
  if(!immersive){
    const e=entryHTML(p);if(e!==lastEntry){$('#entry').innerHTML=e;lastEntry=e;if($('#name'))$('#name').value=draftName;}
    drawLineup(s.players.map(q=>q.id));
  }
  renderShotControls(p,active);
+ syncCrowd();
 }
 function update(s){
  const old=me(),oldStage=stageStamp,oldRound=state.round,oldPhase=state.phase;
@@ -581,10 +574,8 @@ function update(s){
    else{destination=null;courtPress=null;}
    stageAt=Math.max(performance.now(),heldShot?.until??0,openingShotAt);lastMeter=p?.stage==='aim'?C.aimValue(520,p):0;shotBusy=false;
    if(!mayWalk(p))clearInput();
-   if(chasing)flash('Rebound!');
-   if(oldRound===s.round&&old?.stage==='rebound'&&p?.stage==='aim'){tone(240,330,.08);flash('Your ball');}
+   if(oldRound===s.round&&old?.stage==='rebound'&&p?.stage==='aim')tone(240,330,.08);
  }
- const n=s.news.at(-1);if(n&&lastNews!==n.id){if(lastNews!==null||oldRound!==s.round){flash(n.text);}lastNews=n.id;}
  if(s.phase!=='over'&&victory.open)victory.close();
  const justLost=p?.place>=2&&(!old?.place||oldRound!==s.round);
  if(upgradePrompt.open&&(!p||oldRound!==s.round||(oldPhase!==s.phase&&['live','practice','lobby'].includes(s.phase))))upgradePrompt.close();
@@ -602,21 +593,21 @@ function frameCourt(s,now){
  const w=display.clientWidth,h=display.clientHeight;
  if(!w||!h)return;
  // Keep the rim, live shooters and both balls in frame, including high arcs.
- const points=[{x:C.hoop.x,y:ArcadeArt.hoopTop}];
+ const points=[{x:C.hoop.x-112,y:0},{x:C.hoop.x+44,y:0}];
  for(const q of s.players)if(s.active.includes(q.id))points.push(q,{x:q.x,y:q.y-ArcadeArt.standingHeight(q.athlete)-5});
  for(const ball of s.balls)points.push(ball,{x:ball.x,y:ball.y-ball.z});
  const xs=points.map(pt=>pt.x),ys=points.map(pt=>pt.y);
  const left=Math.min(...xs)-24,right=Math.max(...xs)+24,top=Math.min(...ys)-7,bottom=Math.max(...ys)+22;
- const upper=Math.max(44,$('.rail').getBoundingClientRect().bottom+4);
+ const upper=8;
  const lower=$('#deck').hidden?34:h-$('#deck').getBoundingClientRect().top+4;
  const height=Math.max(50,h-upper-lower),width=Math.max(50,w-16);
- const scale=Math.min(Math.max(w/C.W,h/C.H),width/(right-left),height/(bottom-top));
+ const scale=Math.min(Math.max(w/C.W,h/court.height),width/(right-left),height/(bottom-top));
  // Use the whole floor when it fits. Pan only when play approaches the safe edges.
  function offset(size,world,lo,hi,safeLo,safeHi){
    const centered=(size-world*scale)/2;
    return C.clamp(centered,safeLo-lo*scale,Math.max(safeLo-lo*scale,safeHi-hi*scale));
  }
- const x=offset(w,C.W,left,right,8,w-8),y=offset(h,C.H,top,bottom,upper,h-lower);
+ const x=offset(w,C.W,left,right,8,w-8),y=offset(h,court.height,top,bottom,upper,h-lower);
  if(!camera||camera.w!==w||camera.h!==h)camera={x,y,scale,t:now,w,h};
  const k=1-Math.exp(-Math.max(0,now-camera.t)*.012);
  camera.x+=(x-camera.x)*k;camera.y+=(y-camera.y)*k;camera.scale+=(scale-camera.scale)*k;camera.t=now;
@@ -627,7 +618,6 @@ stream.addEventListener('leaderboard',event=>{
  const rows=JSON.parse(event.data);
  winsByName=new Map(rows.map(row=>[row.name.toLowerCase(),row.wins]));
  progressEpochs=new Map(rows.map(row=>[row.name.toLowerCase(),row.epoch??null]));
- draftUpgrades=readProfile(draftName)?.upgrades??{};
  render();
 });
 stream.onmessage=e=>{connected=true;$('#linkState').textContent='LAN online';update(JSON.parse(e.data));};
@@ -648,6 +638,7 @@ function frame(time){
  if(!document.body.classList.contains('playing')){drawSideline(time);return;}
  if(victory.open&&!reducedMotion.matches&&player(state.champ))ArcadeArt.podium(podium,player(state.champ),time-victoryStart);
  frameCourt(state,time);
- ArcadeArt.draw(state,session?.id,lastMeter,time,destination,sidelineSupport,reducedMotion.matches?-1:Math.floor(time/350));
+ const clockX=camera?Math.max(4,(8-camera.x)/camera.scale):4;
+ ArcadeArt.draw(state,session?.id,lastMeter,time,destination,sidelineSupport,reducedMotion.matches?-1:Math.floor(time/350),clock(state.elapsed),clockX,camera);
 }
 requestAnimationFrame(frame);render();
